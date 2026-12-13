@@ -53,6 +53,21 @@ class RankPostgresTest(unittest.IsolatedAsyncioTestCase):
         row = await latest_board.fetch_source_board(self.conn, "boardtest")
         self.assertEqual(json.loads(row["data"]), ["new"])
 
+    async def test_primary_stale_and_future_boundaries_and_staging_order(self):
+        self.enterContext(patch.dict(os.environ, HOTRANK_BOARD_PRIMARY="1"))
+        await self.conn.execute("""
+            CREATE TABLE rank_store.board_inbox (LIKE rank_store.current_board);
+            INSERT INTO rank_store.current_board VALUES ('old',1,1,'["old"]'),
+                ('future',1,4102444800,'["invalid"]');
+            INSERT INTO rank_store.board_inbox VALUES ('old',3,2,'["newest"]'),
+                ('old',2,2,'["older"]'), ('old',4,1,'["late"]'), ('old',5,4102444800,'[]');
+        """)
+        boards = await latest_board.fetch_boards(self.conn, [{"tablename": "old"},
+                                                             {"tablename": "future"}])
+        self.assertEqual(set(boards), {"old"})
+        rows = await latest_board.fetch_staged_boards(self.conn, "old")
+        self.assertEqual([json.loads(r["data"]) for r in rows], [["newest"], ["older"]])
+
     async def test_real_half_index_reranks_and_filters_with_original_scores(self):
         # Only the tiny test fixture discourages explicit sorting, never the API.
         await self.conn.execute("""

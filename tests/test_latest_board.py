@@ -52,6 +52,29 @@ class LatestBoardTest(unittest.IsolatedAsyncioTestCase):
         self.cache.setex.assert_not_called()
         self.rss.assert_not_called()
 
+    async def test_primary_survives_mirror_gaps_without_reading_frozen_sources(self):
+        with patch.dict(os.environ, HOTRANK_BOARD_PRIMARY="1", HOTRANK_READ_CURRENT="0"):
+            self.conn.fetch.side_effect = [
+                [row("36kr", payload("Current"))],
+                [row("cbc", []), row("cbc", payload("Staged"))],
+            ]
+            result = await self.load([card("36kr"), card("cbc")])
+            self.assertEqual([b["data"][0]["hot_label"] for b in result["data"]],
+                             ["Current", "Staged"])
+            self.assertEqual(self.conn.fetch.await_args_list[0].args[0], latest_board._PRIMARY)
+            self.assertIn("board_inbox", self.conn.fetch.await_args_list[1].args[0])
+            self.conn.fetchrow.assert_not_awaited()
+
+    async def test_primary_emergency_fallback_requires_both_new_paths_to_fail(self):
+        self.conn.fetch.side_effect = [TimeoutError(), TimeoutError()]
+        self.conn.fetchrow.return_value = row("cbc", payload("Legacy"))
+        with patch.dict(os.environ, HOTRANK_BOARD_PRIMARY="1"), self.assertLogs(level="WARNING"):
+            result = await self.load([card("cbc")])
+        self.assertEqual(result["data"][0]["data"][0]["hot_label"], "Legacy")
+        self.conn.fetchrow.assert_awaited_once()
+        with self.assertRaises(ValueError):
+            await latest_board.fetch_staged_boards(self.conn, 'a"b')
+
     async def test_batch_preserves_blog_card_order_douban_and_cache(self):
         self.conn.fetch.return_value = [
             row("douban_movie", [{"data": payload("A")}, {"data": payload("B")}]),

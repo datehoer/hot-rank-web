@@ -38,7 +38,9 @@ from common import (
     parse_zongheng,
 )
 from hotrank.cache import redis_cache
-from hotrank.services.latest_board import fetch_boards, fetch_source_board, is_board_source
+from hotrank.services.latest_board import (
+    fetch_boards, fetch_source_board, fetch_staged_boards, is_board_source, primary_enabled,
+)
 from hotrank.services.rss import generate_rank_rss
 
 
@@ -96,8 +98,17 @@ async def _load_board(conn, item, boards):
             if any(card["data"] for card in cards):
                 return cards
         except Exception as exc:
-            logging.warning("Invalid current board for %s (%s), using source table",
+            logging.warning("Invalid current board for %s (%s), using fallback",
                             source, type(exc).__name__)
+    for row in await fetch_staged_boards(conn, source):
+        try:
+            cards = _parse_board(item, row)
+            if any(card["data"] for card in cards):
+                return cards
+        except Exception as exc:
+            logging.warning("Invalid staged board for %s (%s)", source, type(exc).__name__)
+    if primary_enabled():
+        logging.warning("Emergency legacy board read for %s", source)
     legacy = await fetch_source_board(conn, source)
     return _parse_board(item, legacy) if legacy else []
 
