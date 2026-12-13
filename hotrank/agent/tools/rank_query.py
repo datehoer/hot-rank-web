@@ -6,23 +6,35 @@ import os
 
 _HALF_INDEX = "idx_hot_topic_embedding_half_hnsw"
 _CANDIDATES = 48
+_HNSW_SETTINGS = (
+    "SET LOCAL plan_cache_mode = force_custom_plan; "
+    "SET LOCAL hnsw.ef_search = 800; "
+    "SET LOCAL hnsw.iterative_scan = strict_order"
+)
+_START = "EXTRACT(EPOCH FROM NOW() - ($3 * INTERVAL '1 hour'))::bigint"
 _SCOPE = """
     NULLIF(BTRIM(url), '') IS NOT NULL
     AND source = ANY($4)
-    AND last_seen >= EXTRACT(EPOCH FROM NOW() - ($3 * INTERVAL '1 hour'))::bigint
+    AND last_seen >= {start}
 """
 _SIMILARITY = "1 - (embedding <=> $1::vector)"
 _COLUMNS = f"id, source, title, url, hot_value, {_SIMILARITY} AS similarity"
-_EXACT = f"""
-    SELECT {_COLUMNS}
+
+
+def _exact_sql(extra=""):
+    return f"""
+    SELECT {_COLUMNS}{extra}
     FROM hot_topic
-    WHERE {_SCOPE} AND {_SIMILARITY} > 0.3
+    WHERE {_SCOPE.format(start=_START)} AND {_SIMILARITY} > 0.3
 """
-_HALF = f"""
+
+
+def _rerank_sql(table, start):
+    return f"""
     WITH nearest AS MATERIALIZED (
         SELECT id, source, title, url, hot_value, embedding
-        FROM hot_topic
-        WHERE {_SCOPE} AND embedding IS NOT NULL
+        FROM {table}
+        WHERE {_SCOPE.format(start=start)} AND embedding IS NOT NULL
         ORDER BY embedding::halfvec(1536) <=> ($1::vector)::halfvec(1536)
         LIMIT {_CANDIDATES}
     )
@@ -30,6 +42,13 @@ _HALF = f"""
     FROM nearest
     WHERE {_SIMILARITY} > 0.3
 """
+
+
+_EXACT = _exact_sql()
+# Freeze the DB's rounded second for sampled comparisons, even across UTC midnight.
+_SAMPLED_EXACT = _exact_sql(f", {_START} AS window_start, tableoid AS topic_oid")
+_HALF = _rerank_sql("hot_topic", _START)
+_WINDOW = _rerank_sql("public.hot_topic", "$3::bigint")
 _SUPPORTED = """
     SELECT EXISTS (
         SELECT FROM pg_index i
@@ -67,12 +86,7 @@ async def _try_half(conn, sql, args):
         if not await conn.fetchval(_SUPPORTED, f"public.{_HALF_INDEX}", timeout=1):
             return None
         # Keep EXPLAIN and the prepared statement on plans for this query's filters.
-        await conn.execute(
-            "SET LOCAL plan_cache_mode = force_custom_plan; "
-            "SET LOCAL hnsw.ef_search = 800; "
-            "SET LOCAL hnsw.iterative_scan = strict_order",
-            timeout=1,
-        )
+        await conn.execute(_HNSW_SETTINGS, timeout=1)
         plan = await conn.fetchval(
             "EXPLAIN (FORMAT JSON, COSTS OFF) " + sql, *args, timeout=1
         )
@@ -84,11 +98,16 @@ async def _try_half(conn, sql, args):
         return None
 
 
-async def fetch_rankings(conn, embedding, top_k, hours, platform, need_hot, *, use_half):
+def _order(need_hot):
     order = " ORDER BY similarity DESC"
     if need_hot:
         order += ", hot_value DESC NULLS LAST"
-    order += " LIMIT $2"
+    return order + " LIMIT $2"
+
+
+async def fetch_rankings(conn, embedding, top_k, hours, platform, need_hot, *,
+                         use_half, capture_window=False):
+    order = _order(need_hot)
     args = (embedding, top_k, hours, platform)
     if use_half:
         try:
@@ -98,4 +117,5 @@ async def fetch_rankings(conn, embedding, top_k, hours, platform, need_hot, *, u
         except Exception as exc:
             # Exit the failed transaction before retrying on the pooled connection.
             logging.warning("Half-vector lookup failed (%s), using exact search", type(exc).__name__)
-    return await conn.fetch(_EXACT + order, *args)
+    sql = _SAMPLED_EXACT if capture_window else _EXACT
+    return await conn.fetch(sql + order, *args)

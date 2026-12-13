@@ -80,4 +80,8 @@ async def lifespan(app):
         yield
     finally:
         logging.info("Application is shutting down...")
-        await app.state.pg_pool.close()
+        try:
+            from hotrank.agent.tools.window_shadow import cancel_window_shadows
+            await cancel_window_shadows()
+        finally:
+            await app.state.pg_pool.close()

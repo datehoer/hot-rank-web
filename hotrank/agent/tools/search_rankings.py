@@ -1,9 +1,12 @@
 import hashlib
 import json
+from time import perf_counter
+
 import json_repair
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hotrank.cache import redis_cache
+from hotrank.agent.tools import window_shadow
 from hotrank.agent.tools.rank_query import fetch_rankings, use_half_search
 from hotrank.agent.source_config import get_allowed_query_sources
 from hotrank.schemas import AgentMessage
@@ -119,11 +122,13 @@ async def get_rank_data(pg_pool, message: AgentMessage):
         plan.hours,
         platform,
         plan.need_hot,
+        allowed_sources=allowed_sources,
     )
 
 
 
-async def search_rank_data(pg_pool, content: str, hours: int, platform: list[str], need_hot: bool, top_k: int = 8):
+async def search_rank_data(pg_pool, content: str, hours: int, platform: list[str],
+                           need_hot: bool, top_k: int = 8, *, allowed_sources=None):
     query_digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     embedding_cache_key = f"emb:query:{query_digest}"
     embedding = await redis_cache.get(embedding_cache_key)
@@ -162,10 +167,16 @@ async def search_rank_data(pg_pool, content: str, hours: int, platform: list[str
                     cached=False
                 )
             )
+        shadow_limit = window_shadow.sample_limit(
+            hours, platform, allowed_sources, top_k, use_half
+        )
         async with pg_pool.acquire() as conn:
+            started = perf_counter()
             records = await fetch_rankings(
-                conn, embedding, top_k, hours, platform, need_hot, use_half=use_half
+                conn, embedding, top_k, hours, platform, need_hot,
+                use_half=use_half, capture_window=bool(shadow_limit),
             )
+            exact_ms = (perf_counter() - started) * 1000
         data = [
             {
                 "id": row["id"],
@@ -178,6 +189,10 @@ async def search_rank_data(pg_pool, content: str, hours: int, platform: list[str
             for row in records
         ]
         await redis_cache.set(result_cache_key, json.dumps(data, ensure_ascii=False, default=str), ex=60*3)
+        if shadow_limit:
+            window_shadow.schedule(
+                pg_pool, shadow_limit, embedding, platform, need_hot, records, exact_ms
+            )
     else:
         data = json.loads(data)
     return ToolResult(
