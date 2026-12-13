@@ -18,6 +18,8 @@ Compose 通过 `hotrank-api.environment` 传入开关。改变容器环境变量
 
 ## 向量查询
 
+[近期话题索引的离线实验](window-experiment.md)单独比较全量、30 天、37 天和 45 天窗口。该工具只在独立数据库运行，下面的生产开关仍拒绝部分索引。
+
 - 服务端需要 PostgreSQL 的 `vector` 扩展 ≥ 0.8.0 和 `public.hot_topic.embedding vector(1536)`。Python 包版本与数据库扩展版本分别管理。确认有临时磁盘和内存余量后，用独立的 psql 会话运行 `embedding_half_hnsw.sql`，保留原向量和既有全精度索引。
 - 当前试点只尝试至少 72 小时、超过 4 个不同来源、返回条数在 1 到 48 之间的请求。其余请求直接精确计算。数据库还必须确认索引可用，并在本次过滤条件下自行选择 `idx_hot_topic_embedding_half_hnsw`。计划检查使用 `EXPLAIN`，不执行查询。
 - 事务内设置 `ef_search=800`、`iterative_scan=strict_order` 和 `plan_cache_mode=force_custom_plan`。先按来源、时间、有效链接过滤，以半精度余弦距离升序取 48 条，再按完整向量计算相似度，保留严格大于 0.3 的结果。主排序仍为相似度降序，`need_hot` 启用时再按原始 `hot_value` 降序且空值排末尾。
