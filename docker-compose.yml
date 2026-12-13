@@ -17,6 +17,8 @@ services:
       ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${ALIBABA_CLOUD_ACCESS_KEY_SECRET:-}
       HOTRANK_HARD_BLOCK_TERMS: ${HOTRANK_HARD_BLOCK_TERMS:-}
       HOTRANK_POLITICAL_KEYWORDS: ${HOTRANK_POLITICAL_KEYWORDS:-}
+      HOTRANK_READ_CURRENT: "${HOTRANK_READ_CURRENT:-0}"
+      HOTRANK_SEARCH_HALF: "${HOTRANK_SEARCH_HALF:-0}"
     volumes:
       - ./app.py:/app/app.py:ro
       - ./common.py:/app/common.py:ro
@@ -30,7 +32,7 @@ services:
   hottoday-spider:
     build:
       context: ../hotToday
-    image: hottoday:chrome156-node-waf2
+    image: hottoday:chrome156-node-waf2-bc1
     container_name: hottoday-spider
     restart: unless-stopped
     network_mode: host

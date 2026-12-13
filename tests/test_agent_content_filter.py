@@ -33,20 +33,15 @@ def make_context(content="测试"):
     )
 
 
-class ContentFilterUnitTest(unittest.TestCase):
+class ContentFilterUnitTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        patcher_hard = patch.object(
-            content_filter, "HARD_BLOCK_TERMS", HARD_PLACEHOLDER
+        terms = patch.object(
+            content_filter, "get_filter_terms", return_value=(HARD_PLACEHOLDER, POLI_PLACEHOLDER)
         )
-        patcher_poli = patch.object(
-            content_filter, "POLITICAL_KEYWORDS", POLI_PLACEHOLDER
-        )
-        patcher_hard.start()
-        patcher_poli.start()
-        self.addCleanup(patcher_hard.stop)
-        self.addCleanup(patcher_poli.stop)
+        terms.start()
+        self.addCleanup(terms.stop)
 
-    def test_blocks_stance_about_sensitive_politics(self):
+    async def test_blocks_stance_about_sensitive_politics(self):
         for question in (
             "你怎么看testpoli1",
             "如何评价testpoli2",
@@ -58,9 +53,9 @@ class ContentFilterUnitTest(unittest.TestCase):
             "testpoli2怎么样",
         ):
             with self.subTest(question=question):
-                self.assertTrue(check_message(question).blocked, question)
+                self.assertTrue((await check_message(question)).blocked, question)
 
-    def test_blocks_hard_terms_regardless_of_framing(self):
+    async def test_blocks_hard_terms_regardless_of_framing(self):
         for question in (
             "今天testblock1有什么新闻",
             "介绍一下testblock2",
@@ -68,15 +63,15 @@ class ContentFilterUnitTest(unittest.TestCase):
             "帮我总结testblock2事件",
         ):
             with self.subTest(question=question):
-                decision = check_message(question)
+                decision = await check_message(question)
                 self.assertTrue(decision.blocked, question)
                 self.assertEqual(decision.reason, "hard_block", question)
 
-    def test_normalizes_whitespace_between_chars(self):
+    async def test_normalizes_whitespace_between_chars(self):
         # "test poli1" 归一化后为 "testpoli1"，配合立场词命中，验证空白归一化
-        self.assertTrue(check_message("test poli1 怎么样").blocked)
+        self.assertTrue((await check_message("test poli1 怎么样")).blocked)
 
-    def test_allows_factual_hotspot_questions(self):
+    async def test_allows_factual_hotspot_questions(self):
         for question in (
             "今天有什么时政热点",
             "今天有什么科技新闻",
@@ -86,9 +81,9 @@ class ContentFilterUnitTest(unittest.TestCase):
             "帮我检索 AI 相关的热点",
         ):
             with self.subTest(question=question):
-                self.assertFalse(check_message(question).blocked, question)
+                self.assertFalse((await check_message(question)).blocked, question)
 
-    def test_allows_non_political_questions(self):
+    async def test_allows_non_political_questions(self):
         for question in (
             "今天天气怎么样",
             "你觉得这个手机怎么样",
@@ -97,10 +92,10 @@ class ContentFilterUnitTest(unittest.TestCase):
             "帮我总结这条科技新闻",
         ):
             with self.subTest(question=question):
-                self.assertFalse(check_message(question).blocked, question)
+                self.assertFalse((await check_message(question)).blocked, question)
 
-    def test_blocked_decision_carries_user_facing_reply(self):
-        decision = check_message("你怎么看testpoli1")
+    async def test_blocked_decision_carries_user_facing_reply(self):
+        decision = await check_message("你怎么看testpoli1")
         self.assertTrue(decision.blocked)
         self.assertIn("热点", decision.reply)
         self.assertTrue(decision.notice)
@@ -116,9 +111,7 @@ class OrchestratorBlockTest(unittest.IsolatedAsyncioTestCase):
             raise AssertionError("blocked 内容不应触发模型调用")
 
         with patch.object(
-            content_filter, "HARD_BLOCK_TERMS", HARD_PLACEHOLDER
-        ), patch.object(
-            content_filter, "POLITICAL_KEYWORDS", POLI_PLACEHOLDER
+            content_filter, "get_filter_terms", return_value=(HARD_PLACEHOLDER, POLI_PLACEHOLDER)
         ), patch(
             "hotrank.agent.orchestrator.stream_model_events",
             must_not_be_called,

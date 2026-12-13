@@ -4,6 +4,7 @@ import json_repair
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hotrank.cache import redis_cache
+from hotrank.agent.tools.rank_query import fetch_rankings, use_half_search
 from hotrank.agent.source_config import get_allowed_query_sources
 from hotrank.schemas import AgentMessage
 from hotrank.model_client import collect_model_text, embedding_with_model
@@ -138,6 +139,10 @@ async def search_rank_data(pg_pool, content: str, hours: int, platform: list[str
         need_hot,
         top_k,
     )
+    use_half = use_half_search(hours, platform, top_k)
+    if use_half:
+        # A switch back to exact search must never serve an approximate cached result.
+        result_cache_key += ":half-v1"
     data = await redis_cache.get(result_cache_key)
     if data is None:
 
@@ -157,29 +162,10 @@ async def search_rank_data(pg_pool, content: str, hours: int, platform: list[str
                     cached=False
                 )
             )
-        order_by = (
-            "similarity DESC, hot_value DESC NULLS LAST"
-            if need_hot
-            else "similarity DESC"
-        )
         async with pg_pool.acquire() as conn:
-            sql = """
-                    SELECT
-                    id,
-                    source,
-                    title,
-                    url,
-                    hot_value,
-                    1 - (embedding <=> $1) AS similarity
-                    from hot_topic
-                    WHERE NULLIF(BTRIM(url), '') IS NOT NULL
-                    AND 1 - (embedding <=> $1) > 0.3
-                    AND source = ANY($4)
-                    AND last_seen >= EXTRACT(EPOCH FROM NOW() - ($3 * INTERVAL '1 hour'))::bigint
-                    ORDER BY {}
-                    LIMIT $2
-            """.format(order_by)
-            records = await conn.fetch(sql, embedding, top_k, hours, platform)
+            records = await fetch_rankings(
+                conn, embedding, top_k, hours, platform, need_hot, use_half=use_half
+            )
         data = [
             {
                 "id": row["id"],
@@ -188,11 +174,10 @@ async def search_rank_data(pg_pool, content: str, hours: int, platform: list[str
                 "url": row["url"],
                 "hot_value": row["hot_value"],
                 "similarity": row["similarity"],
-                "source": row["source"],
             }
             for row in records
         ]
-        await redis_cache.set(result_cache_key, json.dumps(data, ensure_ascii=False, default=str), ex=60*3)  # cache for 1 hour
+        await redis_cache.set(result_cache_key, json.dumps(data, ensure_ascii=False, default=str), ex=60*3)
     else:
         data = json.loads(data)
     return ToolResult(

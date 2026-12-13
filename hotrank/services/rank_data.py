@@ -38,6 +38,7 @@ from common import (
     parse_zongheng,
 )
 from hotrank.cache import redis_cache
+from hotrank.services.latest_board import fetch_boards, fetch_source_board, is_board_source
 from hotrank.services.rss import generate_rank_rss
 
 
@@ -73,6 +74,34 @@ PARSER_REGISTRY = {
 }
 
 
+def _parse_board(item, row):
+    source = item["tablename"]
+    record = {"data": json.loads(row["data"])}
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row["insert_time"]))
+    if source == "douban_movie":
+        koubei, beimei = parse_douban(record)
+        return [
+            {"name": "豆瓣电影一周口碑榜", "data": koubei, "insert_time": stamp, "id": 998},
+            {"name": "豆瓣电影北美票房榜", "data": beimei, "insert_time": stamp, "id": 999},
+        ]
+    parser = PARSER_REGISTRY.get(source, parse_common)
+    return [{"name": item["name"], "data": parser(record), "insert_time": stamp}]
+
+
+async def _load_board(conn, item, boards):
+    source = item["tablename"]
+    if source in boards:
+        try:
+            cards = _parse_board(item, boards[source])
+            if any(card["data"] for card in cards):
+                return cards
+        except Exception as exc:
+            logging.warning("Invalid current board for %s (%s), using source table",
+                            source, type(exc).__name__)
+    legacy = await fetch_source_board(conn, source)
+    return _parse_board(item, legacy) if legacy else []
+
+
 async def load_rank_data(pg_pool, item_id: str):
     if item_id != "hot":
         return {"error": "Invalid value"}
@@ -100,64 +129,13 @@ async def load_rank_data(pg_pool, item_id: str):
 
         table_dict = json.loads(await redis_cache.get("card_table"))
         async with pg_pool.acquire() as conn:
+            boards = await fetch_boards(conn, table_dict)
             for item in table_dict:
-                collection_name = item["tablename"]
-                if collection_name in ["myblog"]:
+                collection_name = item.get("tablename") if isinstance(item, dict) else None
+                if not is_board_source(collection_name):
                     continue
                 try:
-                    query = (
-                        f'SELECT * FROM "{collection_name}" '
-                        "WHERE insert_time IS NOT NULL "
-                        "ORDER BY insert_time DESC LIMIT 1"
-                    )
-                    latest_record = await conn.fetchrow(query)
-                    if not latest_record:
-                        continue
-
-                    insert_time = latest_record["insert_time"]
-                    latest_record = {
-                        "data": json.loads(dict(latest_record)["data"])
-                    }
-                    if collection_name == "douban_movie":
-                        koubei, beimei = parse_douban(latest_record)
-                        local_time = time.localtime(insert_time)
-                        data.append(
-                            {
-                                "name": "豆瓣电影一周口碑榜",
-                                "data": koubei,
-                                "insert_time": time.strftime(
-                                    "%Y-%m-%d %H:%M:%S",
-                                    local_time,
-                                ),
-                                "id": 998,
-                            }
-                        )
-                        data.append(
-                            {
-                                "name": "豆瓣电影北美票房榜",
-                                "data": beimei,
-                                "insert_time": time.strftime(
-                                    "%Y-%m-%d %H:%M:%S",
-                                    local_time,
-                                ),
-                                "id": 999,
-                            }
-                        )
-                        continue
-
-                    parser = PARSER_REGISTRY.get(collection_name, parse_common)
-                    latest_record = parser(latest_record)
-                    local_time = time.localtime(insert_time)
-                    data.append(
-                        {
-                            "name": item["name"],
-                            "data": latest_record,
-                            "insert_time": time.strftime(
-                                "%Y-%m-%d %H:%M:%S",
-                                local_time,
-                            ),
-                        }
-                    )
+                    data.extend(await _load_board(conn, item, boards))
                 except Exception as exc:
                     logging.error(f"Error parsing {collection_name}: {exc}")
                     logging.error(traceback.format_exc())

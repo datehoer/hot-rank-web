@@ -55,6 +55,9 @@ psql -h <pg-host> -U <admin-user> -d <database> \
 See [the pgvector setup guide](docs/agent/pgvector-setup.md) for Docker,
 Ubuntu/Debian, verification, and deployment order.
 
+[最新榜单和向量查询的灰度验证](docs/rank-reads.md) covers the two optional
+read paths, their prerequisites, rollback and isolated regression tests.
+
 Recent backend changes already reflected in the repo:
 
 - **2025-03-03**

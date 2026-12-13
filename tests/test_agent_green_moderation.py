@@ -267,7 +267,7 @@ class OrchestratorGreenBlockTest(unittest.IsolatedAsyncioTestCase):
             }
 
         with patch.object(
-            content_filter, "HARD_BLOCK_TERMS", ("testblock1",)
+            content_filter, "get_filter_terms", return_value=(("testblock1",), ())
         ), patch(
             "hotrank.agent.orchestrator.get_allowed_query_sources",
             AsyncMock(return_value=["36kr"]),
