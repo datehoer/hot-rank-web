@@ -63,6 +63,10 @@ Recent backend changes already reflected in the repo:
 
 ### Backend deployment
 
+In Docker Compose, set `TODAY_NEWS_API_KEY` to use a dedicated credential for Today News. It defaults to the shared API credential. The default news model is `deepseek-v4.1-flash`. Use `TODAY_NEWS_MODEL` to select another model and `NEWAPI_BASE_URL` to override the configured gateway for news requests.
+
+For a host-specific news credential, put `TODAY_NEWS_API_KEY` in a private `.env.today-news.local` file (mode `0600`) beside the Compose file. Compose loads it for the API service after the deployment environment defaults.
+
 After building the Docker image, you can run the backend container like this:
 
 ```bash

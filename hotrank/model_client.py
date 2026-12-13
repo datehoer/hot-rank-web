@@ -181,7 +181,15 @@ async def stream_model_events(
                 raise
 
 
-async def collect_model_text(messages, response_format=None):
+async def collect_model_text(
+    messages,
+    response_format=None,
+    *,
+    model_name="deepseek-v4-flash",
+    response_url=api_response_url,
+    trust_env=False,
+    api_key=None,
+):
     """Consume a Responses stream and return its complete text output."""
     input_items = [
         {
@@ -193,21 +201,41 @@ async def collect_model_text(messages, response_format=None):
             "content": messages["user"],
         },
     ]
-    text_parts = []
+    text_parts = {}
+    completed_text = ""
+    headers = dict(api_headers)
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     async with aiohttp.ClientSession(
-        headers=api_headers,
+        headers=headers,
         timeout=MODEL_TIMEOUT,
+        trust_env=trust_env,
     ) as session:
         async for event in stream_model_events(
             input_items=input_items,
             session=session,
             response_format=response_format,
+            model_name=model_name,
+            response_url=response_url,
         ):
             event_type = event.get("type")
 
             if event_type == "response.output_text.delta":
-                text_parts.append(event.get("delta", ""))
+                part = (event.get("output_index", 0), event.get("content_index", 0))
+                text_parts.setdefault(part, []).append(event.get("delta", ""))
+            elif event_type == "response.output_text.done" and event.get("text"):
+                part = (event.get("output_index", 0), event.get("content_index", 0))
+                text_parts[part] = [event["text"]]
+            elif event_type == "response.completed":
+                response = event.get("response") or {}
+                completed_text = "".join(
+                    part["text"]
+                    for item in response.get("output") or []
+                    if item.get("type") == "message"
+                    for part in item.get("content") or []
+                    if part.get("type") == "output_text"
+                )
             elif event_type == "response.incomplete":
                 response = event.get("response") or {}
                 details = response.get("incomplete_details") or {}
@@ -216,7 +244,9 @@ async def collect_model_text(messages, response_format=None):
             elif event_type in {"error", "response.failed"}:
                 raise RuntimeError(f"AI model error: {event}")
 
-    return "".join(text_parts)
+    if completed_text:
+        return completed_text
+    return "".join(chunk for key in sorted(text_parts) for chunk in text_parts[key])
 
 
 async def embedding_with_model(text: list[str], model: str = "text-embedding-3-small"):

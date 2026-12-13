@@ -19,12 +19,8 @@ class HotTopics(BaseModel):
         extra = "forbid"
         title = "HotTopics"
 class HotTopicDetail(BaseModel):
-    hot_label: str = Field(..., description="热点标题")
-    hot_url: str = Field(..., description="热点链接, 使用 str 避免 format:'uri'")
-    hot_value: str = Field(..., description="热度值 / 指数, 没有设为0")
     hot_content: str = Field(..., description="≤100 字的内容摘要, 不带年份")
     hot_tag: str = Field(..., description="4 字类型标签")
-    hot_summary: str = Field(..., description="热点摘要, 最多 100 字")
 
     class Config:
         extra = "forbid"

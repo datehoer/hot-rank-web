@@ -3,6 +3,8 @@ ui/dist
 vue-ui/node_modules
 vue-ui/dist
 .git
+.env
+.env.*.local
 __pycache__
 *.pyc
 *.log

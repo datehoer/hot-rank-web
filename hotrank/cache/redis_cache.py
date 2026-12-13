@@ -41,6 +41,9 @@ class RedisCache:
     async def get(self, *args: Any, **kwargs: Any) -> Any:
         return await self._client.get(*args, **kwargs)
 
+    def lock(self, *args: Any, **kwargs: Any) -> Any:
+        return self._client.lock(*args, **kwargs)
+
     async def set(self, *args: Any, **kwargs: Any) -> Any:
         return await self._client.set(*args, **kwargs)
 

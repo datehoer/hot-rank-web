@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Request
+from redis.exceptions import LockNotOwnedError
 
 from hotrank.cache import redis_cache
 from hotrank.services.rank_data import load_rank_data
@@ -60,24 +61,31 @@ async def refresh():
     return message
 
 
+async def cached_today_top_news():
+    data = json.loads(await redis_cache.get("todayTopNews") or "[]")
+    if data:
+        return {"code": 200, "msg": "success", "data": data}
+
+
 @router.get("/todayTopNews")
 async def get_today_top_news(request: Request):
-    today_top_news_data = await redis_cache.get("todayTopNews")
-    if today_top_news_data:
-        return {
-            "code": 200,
-            "msg": "success",
-            "data": json.loads(today_top_news_data),
-        }
+    cached = await cached_today_top_news()
+    if cached:
+        return cached
 
-    get_today_top_news_status = await redis_cache.get(
-        "today_top_news_task"
-    )
-    if get_today_top_news_status:
-        return {"code": 200, "msg": "success", "data": []}
-
-    await redis_cache.set("today_top_news_task", "1", 1800)
-    return await generate_today_top_news(request.app.state.pg_pool)
+    lock = redis_cache.lock("today_top_news_task", timeout=1800, blocking=False)
+    if not await lock.acquire():
+        return {"code": 202, "msg": "今日要闻正在生成，请稍后重试", "data": []}
+    try:
+        cached = await cached_today_top_news()
+        if cached:
+            return cached
+        return await generate_today_top_news(request.app.state.pg_pool)
+    finally:
+        try:
+            await lock.release()
+        except LockNotOwnedError:
+            pass  # The lease expired and another request may now own it.
 
 
 @router.get("/rank/{item_id}")

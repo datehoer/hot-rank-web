@@ -6,6 +6,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import aiohttp
 from aiohttp.abc import AbstractResolver
+from aiohttp.connector import Connection
 
 from hotrank.analytics import track_event
 
@@ -205,11 +206,10 @@ class PinnedResolver(AbstractResolver):
 
 
 def _validate_peer(
-    response: aiohttp.ClientResponse,
+    connection: Connection,
     allowed_addresses: list[tuple[str, int]],
 ) -> None:
-    connection = response.connection
-    transport = connection.transport if connection is not None else None
+    transport = connection.transport
     peer = transport.get_extra_info("peername") if transport is not None else None
     if not peer:
         raise SafeFetchError("Source connection peer is unavailable.")
@@ -225,6 +225,24 @@ def _validate_peer(
         )
 
 
+class PinnedConnector(aiohttp.TCPConnector):
+    def __init__(self, hostname: str, addresses: list[tuple[str, int]]) -> None:
+        super().__init__(
+            resolver=PinnedResolver(hostname, addresses), use_dns_cache=False, limit=4
+        )
+        self._allowed_addresses = addresses
+
+    async def connect(self, req, traces, timeout) -> Connection:
+        connection = await super().connect(req, traces, timeout)
+        # A fully buffered response can release its connection before get() returns.
+        try:
+            _validate_peer(connection, self._allowed_addresses)
+        except SafeFetchError:
+            connection.close()
+            raise
+        return connection
+
+
 def validate_content_type(content_type: str) -> str:
     normalized = (content_type or "").strip().lower()
     if normalized not in ALLOWED_CONTENT_TYPES:
@@ -236,12 +254,7 @@ async def _request_once(
     target: ValidatedURL,
 ) -> tuple[int, dict[str, str], str | None, bytes]:
     addresses = await resolve_public_addresses(target.hostname, target.port)
-    resolver = PinnedResolver(target.hostname, addresses)
-    connector = aiohttp.TCPConnector(
-        resolver=resolver,
-        use_dns_cache=False,
-        limit=4,
-    )
+    connector = PinnedConnector(target.hostname, addresses)
     timeout = aiohttp.ClientTimeout(
         total=8,
         sock_connect=3,
@@ -260,7 +273,6 @@ async def _request_once(
                 target.url,
                 allow_redirects=False,
             ) as response:
-                _validate_peer(response, addresses)
                 headers = {key.lower(): value for key, value in response.headers.items()}
                 location = response.headers.get("Location")
                 if 300 <= response.status < 400:

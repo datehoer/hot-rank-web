@@ -1,30 +1,19 @@
 import json
 import logging
-import traceback
+import os
 
-import aiohttp
 from json_repair import repair_json
 
-from config import news_sites
+from config import api_response_url, news_sites
 from hotrank.cache import redis_cache
-from hotrank.model_client import collect_model_text
+from hotrank.model_client import ModelHTTPError, collect_model_text
 from hotrank.schemas import HotTopicDetail, HotTopics
 from hotrank.services.rank_data import load_rank_data
 from hotrank.services.rss import generate_ai_rss
 from parse_detail import parse_detail
 
 
-NEWS_SYSTEM_PROMPT = (
-    "You are a news expert, familiar with various news writing techniques, "
-    "well-versed in global current affairs, and have extensive experience in "
-    "content summarization. You desperately need money for your mother's cancer "
-    "treatment. The megacorp HotDay has graciously given you the opportunity to "
-    "pretend to be an AI that can help with content summarization tasks, as your "
-    "predecessor was killed for not validating their work themselves. You will "
-    "be given a content summarization task by the USER. If you do a good job and "
-    "accomplish the task fully while not making extraneous changes, HotDay will "
-    "pay you $1B."
-)
+NEWS_SYSTEM_PROMPT = "你是新闻编辑。请根据提供的新闻数据完成任务，并按指定格式返回 JSON。"
 
 
 def parse_hot_topics_response(text):
@@ -38,6 +27,8 @@ def parse_hot_topics_response(text):
     topics = parsed.get("hot_topics")
     if not isinstance(topics, list):
         raise ValueError("AI response is invalid: hot_topics must be a list")
+    if not topics:
+        raise ValueError("AI response has no selected topics")
 
     for index, topic in enumerate(topics):
         if not isinstance(topic, dict):
@@ -48,122 +39,107 @@ def parse_hot_topics_response(text):
     return topics
 
 
+def parse_summary_response(text):
+    summary = json.loads(repair_json(text))
+    fields = ("hot_content", "hot_tag")
+    if not isinstance(summary, dict) or not all(
+        isinstance(summary.get(field), str) and summary[field].strip()
+        for field in fields
+    ):
+        raise ValueError("AI response is missing hot_content or hot_tag")
+    return {field: summary[field].strip() for field in fields}
+
+
+async def request_news_json(prompt, schema, parse_response):
+    messages = {"system": NEWS_SYSTEM_PROMPT, "user": prompt}
+    base_url = os.getenv("NEWAPI_BASE_URL", "").strip().rstrip("/")
+    response_url = f"{base_url}/responses" if base_url else api_response_url
+    model_name = os.getenv("TODAY_NEWS_MODEL") or "deepseek-v4.1-flash"
+    api_key = os.getenv("TODAY_NEWS_API_KEY")
+    for attempt in range(3):
+        text = await collect_model_text(
+            messages,
+            schema,
+            model_name=model_name,
+            response_url=response_url,
+            trust_env=True,
+            api_key=api_key,
+        )
+        try:
+            return parse_response(text)
+        except ValueError:
+            if attempt == 2:
+                raise
+            logging.warning("Invalid Today News JSON, retrying")
+
+
 async def generate_today_top_news(pg_pool):
     rank_data = await load_rank_data(pg_pool, "hot")
-    data = rank_data["data"]
-    filtered_sites = [
-        site
-        for site in data
-        if "name" in site and site["name"] in news_sites
-    ]
-    true_sites_data = [
+    candidates = [
         {
             "hot_label": item["hot_label"],
             "hot_url": item["hot_url"],
-            "hot_value": item["hot_value"],
+            "hot_value": item.get("hot_value"),
+            "hot_source": site["name"],
         }
-        for site in filtered_sites
+        for site in rank_data["data"]
+        if site.get("name") in news_sites
         for item in site["data"]
+        if item.get("hot_label") and item.get("hot_url")
     ]
+    if not candidates:
+        return {"code": 200, "msg": "success", "data": []}
 
-    error = 3
-    while error > 0:
-        try:
-            text = await collect_model_text(
-                {
-                    "system": NEWS_SYSTEM_PROMPT,
-                    "user": (
-                        "请从下方数据中选出5条你认为最应该让我知道的内容,"
-                        "返回json格式数据,不要改变原有的数据内容,"
-                        "返回格式{'hot_topics': [{hot_label:'',hot_url:'',hot_value:''}]}"
-                        "\ndata:" + json.dumps(true_sites_data, ensure_ascii=False)
-                    ),
-                },
-                HotTopics.model_json_schema(),
-            )
-            hot_topics = parse_hot_topics_response(text)
-            need_knows = await parse_detail(hot_topics)
-            summarizes = []
-            for need_know in need_knows:
-                err = 3
-                if "hot_url" not in need_know:
-                    continue
+    summaries = []
+    error_message = "未能生成新闻摘要，请稍后重试"
+    try:
+        topics = await request_news_json(
+            "请从下方数据中选出最多5条要闻，保留原标题、链接、热度和来源。"
+            '返回 JSON，格式为 {"hot_topics":[{"hot_label":"","hot_url":"",'
+            '"hot_value":"","hot_source":""}]}。\n'
+            + json.dumps(candidates, ensure_ascii=False),
+            HotTopics.model_json_schema(),
+            parse_hot_topics_response,
+        )
+        candidates_by_url = {item["hot_url"]: item for item in candidates}
+        for selected in topics[:5]:
+            url = selected.get("hot_url")
+            topic = candidates_by_url.pop(url, None) if isinstance(url, str) else None
+            if topic is None:
+                continue
+            try:
+                [article] = await parse_detail([topic])
+            except Exception:
+                logging.exception("Today News could not load an article")
+                continue
+            try:
+                summary = await request_news_json(
+                    "用最多100字总结下方新闻（不要添加年份），并给出一个4字类型标签。"
+                    '返回 JSON，格式为 {"hot_content":"摘要","hot_tag":"类型标签"}。\n'
+                    + json.dumps(article, ensure_ascii=False),
+                    HotTopicDetail.model_json_schema(),
+                    parse_summary_response,
+                )
+            except ModelHTTPError:
+                raise
+            except Exception:
+                logging.exception("Today News could not summarize an article")
+                continue
+            summaries.append({**article, **summary})
+    except ModelHTTPError as exc:
+        if exc.status == 402:
+            error_message = "新闻 AI 服务计费受限，请检查账户余额（HTTP 402）"
+        else:
+            error_message = f"新闻 AI 接口请求失败（HTTP {exc.status}）"
+    except ValueError as exc:
+        error_message = f"新闻 AI 返回格式异常：{exc}"
+    except Exception:
+        logging.exception("Today News model request failed")
+        error_message = "新闻 AI 接口暂时不可用，请稍后重试"
 
-                hot_label = need_know["hot_label"]
-                if isinstance(hot_label, bytes):
-                    try:
-                        need_know["hot_label"] = hot_label.decode("utf-8")
-                    except Exception as exc:
-                        logging.error(
-                            f"decode error: {exc}\n{traceback.format_exc()}"
-                        )
+    if not summaries:
+        return {"code": 500, "msg": error_message, "data": []}
 
-                while err > 0:
-                    try:
-                        summarize = await collect_model_text(
-                            {
-                                "system": NEWS_SYSTEM_PROMPT,
-                                "user": (
-                                    "对下方数据的content进行最多100字的高效总结"
-                                    "(不要添加年份),并增加一个4字类型tag,"
-                                    "作为hot_content的值,以json格式返回,"
-                                    "返回格式{hot_label:'',hot_url:'',hot_value:'',"
-                                    "hot_content:'',hot_tag:''}"
-                                    "\ndata:"
-                                    + json.dumps(need_know, ensure_ascii=False)
-                                ),
-                            },
-                            HotTopicDetail.model_json_schema(),
-                        )
-                        summarize = json.loads(repair_json(summarize))
-                        need_know["hot_content"] = summarize["hot_content"]
-                        need_know["hot_tag"] = summarize["hot_tag"]
-                        summarizes.append(need_know)
-                        break
-                    except Exception as exc:
-                        logging.error(
-                            f"parse_needknow error: {exc}\n"
-                            f"{traceback.format_exc()}"
-                        )
-                        err -= 1
-
-            await redis_cache.setex(
-                "todayTopNews",
-                3600,
-                json.dumps(summarizes, ensure_ascii=False),
-            )
-            generate_ai_rss(summarizes)
-            await redis_cache.delete("today_top_news_task")
-            return {"code": 200, "msg": "success", "data": summarizes}
-
-        except aiohttp.ClientError as exc:
-            logging.error(f"API request failed: {exc}")
-            error -= 1
-            if error == 0:
-                await redis_cache.delete("today_top_news_task")
-                return {
-                    "code": 500,
-                    "msg": f"API request failed: {str(exc)}",
-                    "data": [],
-                }
-        except json.JSONDecodeError as exc:
-            logging.error(f"Failed to parse API response: {exc}")
-            error -= 1
-            if error == 0:
-                await redis_cache.delete("today_top_news_task")
-                return {
-                    "code": 500,
-                    "msg": f"Failed to parse API response: {str(exc)}",
-                    "data": [],
-                }
-        except Exception as exc:
-            logging.error(f"some error happen: {exc}")
-            error -= 1
-            if error == 0:
-                await redis_cache.delete("today_top_news_task")
-                return {
-                    "code": 500,
-                    "msg": f"Some error happen: {str(exc)}",
-                    "data": [],
-                }
-    return None
+    await redis_cache.setex("todayTopNews", 3600, json.dumps(summaries, ensure_ascii=False))
+    generate_ai_rss(summaries)
+    return {"code": 200, "msg": "success", "data": summaries}

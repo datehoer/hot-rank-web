@@ -17,7 +17,6 @@ from config import (
     REDIS_PASSWORD,
     REDIS_PORT,
 )
-from hotrank.cache import redis_cache
 
 
 def _bounded_rate_limit(name: str, default: int, maximum: int) -> int:
@@ -77,7 +76,6 @@ async def init_pg_pool():
 async def lifespan(app):
     logging.info("Application is starting up...")
     app.state.pg_pool = await init_pg_pool()
-    await redis_cache.delete("today_top_news_task")
     try:
         yield
     finally:

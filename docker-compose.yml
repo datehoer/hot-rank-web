@@ -7,6 +7,10 @@ services:
     restart: unless-stopped
     network_mode: host
     command: ["uvicorn", "app:app", "--host", "127.0.0.1", "--port", "7546"]
+    env_file:
+      - ./deploy/today-news.env
+      - path: ./.env.today-news.local
+        required: false
     environment:
       NEWAPI_KEY: ${NEWAPI_KEY}
       ALIBABA_CLOUD_ACCESS_KEY_ID: ${ALIBABA_CLOUD_ACCESS_KEY_ID:-}
