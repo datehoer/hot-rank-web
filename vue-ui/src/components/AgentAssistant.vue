@@ -972,29 +972,26 @@ defineExpose({ open, openForTopic })
 
 <style scoped>
 .agent-launcher {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 70;
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 10px;
-  height: 58px;
+  gap: 8px;
+  height: 40px;
   border: 1px solid #111;
   border-radius: 30px;
   background: #050505;
   color: #fff;
-  padding: 0 20px 0 17px;
+  padding: 0 16px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 14px;
   font-weight: 700;
-  box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 16%);
   transition: transform 160ms ease, box-shadow 160ms ease;
 }
 
 .agent-launcher:hover {
   transform: translateY(-2px);
-  box-shadow: 0 12px 34px rgb(0 0 0 / 22%);
+  box-shadow: 0 5px 16px rgb(0 0 0 / 20%);
 }
 
 .agent-launcher svg {
@@ -1906,10 +1903,7 @@ defineExpose({ open, openForTopic })
 
 @media (max-width: 760px) {
   .agent-launcher {
-    position: static;
-    flex-shrink: 0;
     width: 40px;
-    height: 40px;
     justify-content: center;
     padding: 0;
   }

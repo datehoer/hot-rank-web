@@ -546,7 +546,7 @@ const askAgentAboutTopic = (section: HotSection, item: HotItem, rank: number) =>
     class="mx-auto bg-white p-4 font-mono text-black sm:p-8 lg:p-10 dark:bg-gray-900 dark:text-white"
     :class="containerMaxW"
   >
-    <div class="mb-4 flex items-center justify-between gap-2 sm:mb-8">
+    <div class="mb-4 flex min-h-10 items-center justify-between gap-2 sm:mb-8">
       <h1 class="text-2xl font-bold">{{ t('app.title') }}</h1>
       <AgentAssistant ref="agentAssistant" />
     </div>
