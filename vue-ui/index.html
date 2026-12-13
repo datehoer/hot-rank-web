@@ -1,9 +1,17 @@
 <!DOCTYPE html>
-<html lang="">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8">
     <link rel="icon" href="https://oss.datehoer.com/hotday/favicon.ico">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <script>
+      const theme = localStorage.getItem('hotrank-theme')
+      const scheme = theme === 'light' || theme === 'dark' ? theme : 'light dark'
+      document.querySelector('meta[name="color-scheme"]').content = scheme
+      document.documentElement.classList.toggle('dark',
+        scheme === 'light dark' ? matchMedia('(prefers-color-scheme: dark)').matches : scheme === 'dark')
+    </script>
     <title>今日热榜</title>
   </head>
   <body>

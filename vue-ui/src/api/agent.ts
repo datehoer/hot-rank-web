@@ -8,7 +8,7 @@ export interface AgentSourceConfig {
 
 export interface AgentStreamEvent {
   event: string
-  data: Record<string, any>
+  data: Record<string, unknown>
 }
 
 export interface AgentMessagePayload {

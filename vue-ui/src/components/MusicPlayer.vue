@@ -1,11 +1,20 @@
 <template>
-  <div class="music-player p-5 bg-white dark:bg-gray-900 text-black dark:text-white relative">
+  <div class="music-player sm:p-5 bg-white dark:bg-gray-900 text-black dark:text-white relative">
     <!-- Loading Overlay -->
     <div
       v-if="loading"
+      role="status"
       class="absolute inset-0 bg-white dark:bg-gray-900 bg-opacity-80 dark:bg-opacity-80 flex items-center justify-center z-50"
     >
+      <span class="sr-only">{{ t('app.loading') }}</span>
       <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+    </div>
+
+    <div v-if="failure" role="alert" class="py-4 text-center">
+      <p>{{ t('app.error') }}</p>
+      <button type="button" class="mt-3 rounded border px-3 py-2" @click="fetchTracks">
+        {{ t('app.retryLoad') }}
+      </button>
     </div>
 
     <!-- ===== Desktop Player ===== -->
@@ -27,12 +36,13 @@
           </div>
           <!-- Vinyl -->
           <div class="vinyl" :class="{ 'animate-spin-slow': isPlaying }">
-            <img :src="currentTrack.cover" alt="cover" class="album-cover" />
+            <img :src="currentTrack.cover" alt="" class="album-cover" />
           </div>
 
           <!-- Controls -->
           <div class="controls mt-5 flex items-center gap-3 flex-wrap justify-center">
             <button
+              :aria-label="t(isPlaying ? 'app.pause' : 'app.play')"
               @click="togglePlay"
               class="w-10 h-10 bg-blue-500 hover:bg-blue-600 text-white rounded-full flex items-center justify-center transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
             >
@@ -41,68 +51,85 @@
             <div class="flex items-center gap-2">
               <input
                 type="range"
+                :aria-label="t('app.volume')"
                 v-model="volume"
                 min="0"
                 max="100"
                 class="w-28 h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer slider"
               />
-              <span class="text-xs text-gray-600 dark:text-gray-400 min-w-[2rem]">{{ volume }}%</span>
+              <span class="text-xs text-gray-600 dark:text-gray-400 min-w-[2rem]"
+                >{{ volume }}%</span
+              >
             </div>
           </div>
         </div>
       </div>
     </div>
 
+    <p v-if="playbackError" role="alert" class="mb-3 text-center">{{ t('app.playError') }}</p>
     <!-- ===== Track List (desktop grid) ===== -->
     <div v-if="!isMobile" class="grid grid-cols-4 gap-4">
       <div v-for="track in tracks" :key="track.id" class="flex justify-center">
-        <div
+        <button
+          type="button"
+          :aria-label="track.title"
+          :aria-pressed="track.id === currentTrack?.id"
           class="album-container cursor-pointer relative"
           :class="{ active: track.id === currentTrack?.id }"
           @click="selectTrack(track)"
         >
-          <img :src="track.cover" alt="cover" class="track-cover rounded-lg shadow w-32" />
-        </div>
+          <img
+            :src="track.cover"
+            alt=""
+            class="track-cover aspect-square rounded-lg shadow w-32"
+            loading="lazy"
+          />
+        </button>
       </div>
     </div>
 
     <!-- ===== Track List (mobile) ===== -->
     <div v-else class="mobile-track-list space-y-3">
-      <div
+      <button
+        type="button"
+        :aria-pressed="track.id === currentTrack?.id"
         v-for="track in tracks"
         :key="track.id"
-        class="album-container flex items-center p-3 rounded-lg bg-gray-100 dark:bg-gray-800 cursor-pointer"
+        class="album-container w-full text-left flex items-center p-3 rounded-lg bg-gray-100 dark:bg-gray-800 cursor-pointer"
         :class="{ 'ring-2 ring-blue-500': track.id === currentTrack?.id }"
         @click="selectTrack(track)"
       >
         <img
           :src="track.cover"
-          alt="cover"
+          alt=""
+          loading="lazy"
           class="w-14 h-14 rounded-md object-cover flex-shrink-0"
         />
-        <div class="ml-3 flex-1 overflow-hidden">
-          <p class="track-title whitespace-nowrap overflow-hidden text-ellipsis dark:text-white">
+        <span class="ml-3 flex-1 overflow-hidden">
+          <span
+            class="block track-title whitespace-nowrap overflow-hidden text-ellipsis dark:text-white"
+          >
             {{ track.title }}
-          </p>
-          <p class="text-sm text-gray-600 dark:text-gray-400">{{ track.artist }}</p>
-        </div>
+          </span>
+        </span>
         <component
           :is="PlayIcon"
           v-if="track.id === currentTrack?.id && isPlaying"
           class="w-5 h-5 text-green-400 flex-shrink-0"
         />
-      </div>
+      </button>
     </div>
 
     <!-- ===== Mobile Controls ===== -->
     <div
       v-if="isMobile && currentTrack"
-      class="mobile-controls fixed bottom-0 inset-x-0 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex items-center p-3 shadow-lg dark:text-white"
+      class="mobile-controls sticky bottom-0 mt-3 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex items-center p-3 shadow-lg dark:text-white"
     >
       <div class="flex-1 overflow-hidden mr-3 whitespace-nowrap text-ellipsis">
         {{ currentTrack.title }}
       </div>
       <button
+        :aria-label="t(isPlaying ? 'app.pause' : 'app.play')"
         @click="togglePlay"
         class="w-10 h-10 bg-blue-500 hover:bg-blue-600 text-white rounded-full flex items-center justify-center transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
       >
@@ -114,19 +141,22 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { getMusic } from '@/api/hotRank'
 import { PlayIcon, PauseIcon } from '@heroicons/vue/24/solid'
 
 interface Track {
   id: string
   title: string
-  artist?: string
   cover: string
   url: string
 }
 
 // ===== State =====
+const { t } = useI18n()
 const loading = ref(false)
+const failure = ref(false)
+const playbackError = ref(false)
 const isPlaying = ref(false)
 const volume = ref(50)
 const tracks = ref<Track[]>([])
@@ -135,6 +165,7 @@ const isMobile = ref(false)
 
 // using programmatic Audio instance keeps DOM clean
 const audio = new Audio()
+audio.preload = 'none'
 
 audio.addEventListener('ended', () => handleTrackEnd())
 
@@ -154,6 +185,8 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('resize', checkMobile)
   audio.pause()
+  audio.removeAttribute('src')
+  audio.load()
 })
 
 // ===== Watchers =====
@@ -161,23 +194,27 @@ watch(volume, (v) => {
   audio.volume = v / 100
 })
 
-watch(currentTrack, async (newTrack) => {
-  if (!newTrack) return
-  audio.src = newTrack.url
-  if (isPlaying.value) {
+async function play() {
+  playbackError.value = false
+  try {
     await audio.play()
+    isPlaying.value = true
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return
+    isPlaying.value = false
+    playbackError.value = true
   }
-})
+}
 
 // ===== Methods =====
 async function fetchTracks() {
   loading.value = true
+  failure.value = false
   try {
     const response = await getMusic()
 
     if (!response || !response.data || !Array.isArray(response.data)) {
-      console.error('Invalid API response:', response)
-      return
+      throw new Error('Invalid music response')
     }
 
     const { data } = response
@@ -186,7 +223,6 @@ async function fetchTracks() {
     const trackList: Track[] = data.map((item, index) => ({
       id: item.id ? item.id.toString() : (Date.now() + index).toString(),
       title: item.title || 'Unknown Title',
-      artist: 'Unknown Artist', // Default value since API doesn't provide artist
       cover: item.cover || '',
       url: item.url || '',
     }))
@@ -201,57 +237,45 @@ async function fetchTracks() {
     })
 
     if (validTracks.length === 0) {
-      console.error('No valid tracks found')
-      return
+      throw new Error('No valid tracks found')
     }
 
     tracks.value = validTracks
-    currentTrack.value = validTracks[0] // Set first track as current
+    selectTrack(validTracks[0])
   } catch (error) {
+    failure.value = true
     console.error('Error fetching tracks:', error)
   } finally {
     loading.value = false
   }
 }
 
-async function togglePlay() {
+function togglePlay() {
   if (!currentTrack.value) return
   if (isPlaying.value) {
     audio.pause()
     isPlaying.value = false
   } else {
-    if (!audio.src) audio.src = currentTrack.value.url
-    await audio.play()
-    isPlaying.value = true
+    void play()
   }
 }
 
 function selectTrack(track: Track) {
   if (track.id === currentTrack.value?.id) return
+  playbackError.value = false
   currentTrack.value = track
-  if (isPlaying.value) {
-    togglePlay()
-  }
+  audio.src = track.url
+  if (isPlaying.value) void play()
 }
 
 function handleTrackEnd() {
   const idx = tracks.value.findIndex((t) => t.id === currentTrack.value?.id)
-  const next = tracks.value[(idx + 1) % tracks.value.length]
-  selectTrack(next)
-  togglePlay()
+  if (tracks.value.length === 1) void play()
+  else selectTrack(tracks.value[(idx + 1) % tracks.value.length])
 }
 </script>
 
 <style scoped>
-.music-player {
-  /* fallback if Tailwind not loaded */
-  background-color: #ffffff;
-}
-
-:root.dark .music-player {
-  background-color: #111827; /* This matches Tailwind's gray-900 */
-}
-
 /* Vinyl */
 .vinyl {
   position: relative;
@@ -367,7 +391,6 @@ function handleTrackEnd() {
   transform: rotate(30deg);
   transform-origin: top center;
 }
-
 
 /* Desktop album hover */
 .album-container.active .track-cover {

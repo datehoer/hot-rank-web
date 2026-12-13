@@ -1,6 +1,11 @@
-<script setup>
-import { ref, computed, onMounted } from 'vue'
+<script setup lang="ts">
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { getHotRank, getYellowCalendar, getTodayTopNews, refresh } from '@/api/hotRank'
+import type { HotItem, HotSection, TodayNewsItem, YellowCalendarData } from '@/api/hotRank'
+import DOMPurify from 'dompurify'
+import AppDialog from '@/components/AppDialog.vue'
+import ToolButton from '@/components/ToolButton.vue'
+import { safeExternalUrl } from '@/utils/safeAgentContent'
 import CalendarModal from '@/components/CalendarModal.vue'
 import MusicPlayerModal from '@/components/MusicPlayerModal.vue'
 import RssMenu from '@/components/RssMenu.vue'
@@ -19,75 +24,74 @@ import {
   EyeIcon,
   EyeSlashIcon,
   MoonIcon,
-  SunIcon
+  SunIcon,
 } from '@heroicons/vue/16/solid'
 import { useI18n } from 'vue-i18n'
 import MarkdownIt from 'markdown-it'
-import { useHead } from '@vueuse/head';
-
+import { useHead } from '@vueuse/head'
 
 const { t, tm, locale } = useI18n()
-const md = new MarkdownIt();
-useHead({
-  script: [
-    {
-      src: 'https://umami.datehoer.com/script.js',
-      defer: true,
-      'data-website-id': '89135d8e-bd6e-43f7-8a2e-5e60a64db4de',
-    }
-  ],
-  meta: [
-    { name: 'description', content: t('app.description') }
-  ]
-});
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+const md = new MarkdownIt({ html: false })
+useHead(
+  computed(() => ({
+    htmlAttrs: { lang: locale.value === 'zh' ? 'zh-CN' : 'en' },
+    title: t('app.pageTitle'),
+    script: [
+      {
+        src: 'https://umami.datehoer.com/script.js',
+        defer: true,
+        'data-website-id': '89135d8e-bd6e-43f7-8a2e-5e60a64db4de',
+      },
+    ],
+    meta: [{ name: 'description', content: t('app.description') }],
+  })),
+)
 // 弹窗状态
 const showSortModal = ref(false)
 const showCalendarModal = ref(false)
 const showMusicPlayer = ref(false)
 const showNewsModal = ref(false)
 const newsLoading = ref(false)
-const newsError = ref(null)
-const todayNews = ref([])
-const agentAssistant = ref(null)
+const newsError = ref<string | null>(null)
+const todayNews = ref<TodayNewsItem[]>([])
+const agentAssistant = ref<InstanceType<typeof AgentAssistant> | null>(null)
 
-
-const showColPopover = ref(false)
-const inputCols      = ref(3)
+const showColumns = ref(false)
+const inputCols = ref(3)
 const isWrap = ref(false)
 
-const isDark = ref(false)
-
+const isDark = ref(document.documentElement.classList.contains('dark'))
 
 // 日历相关状态
 const currentDate = ref(new Date())
 const selectedMonth = ref(new Date())
 
 // 手动排序的板块顺序
-const manualSectionOrder = ref([])
+const manualSectionOrder = ref<string[]>([])
 
 // 布局相关状态
 const layout = ref(3)
 
 // 响应式数据
-const data = ref([])
+const data = ref<HotSection[]>([])
 const loading = ref(false)
-const error = ref(null)
+const error = ref<string | null>(null)
 
 // 黄历数据
-const yellowCalendarData = ref(null)
+const yellowCalendarData = ref<YellowCalendarData | null>(null)
 const yellowCalendarLoading = ref(false)
-const yellowCalendarError = ref(null)
+const yellowCalendarError = ref<string | null>(null)
 
 // 日历
 const daysUntilWeekend = computed(() => {
-  const today = new Date()
-  const day = today.getDay()
-  const daysToSaturday = (6 - day) % 7
-  return daysToSaturday - 1
+  const day = currentDate.value.getDay()
+  return day === 0 ? 0 : 6 - day
 })
 
 // 本地存储的键名
 const STORAGE_KEY = 'hotrank-section-order'
+const STORAGE_KEY_HIDDEN = 'hotrank-hidden-sections'
 const STORAGE_KEY_LAYOUT = 'hotrank-layout-type'
 const STORAGE_KEY_THEME = 'hotrank-theme'
 const STORAGE_KEY_WRAP = 'hotrank-wrap'
@@ -176,8 +180,9 @@ const calendarDays = computed(() => {
 
 // 打开日历模态框
 const openCalendarModal = () => {
+  currentDate.value = new Date()
+  selectedMonth.value = currentDate.value
   showCalendarModal.value = true
-  selectedMonth.value = new Date()
   fetchYellowCalendar()
 }
 
@@ -196,8 +201,8 @@ const closeMusicPlayer = () => {
   showMusicPlayer.value = false
 }
 
-function decodeUnicode(str) {
-  if (typeof str !== 'string') return str
+function decodeUnicode(str: string): string {
+  if (typeof str !== 'string') return ''
   try {
     return JSON.parse('"' + str + '"')
   } catch {
@@ -213,27 +218,21 @@ const openNewsModal = async () => {
   try {
     const res = await getTodayTopNews()
     if (res.code === 200 && Array.isArray(res.data)) {
-      todayNews.value = res.data.map(item => {
-        const newItem = {}
-        for (const key in item) {
-          const val = item[key]
-          if (key === 'content' && typeof val === 'string') {
-            newItem[key] = md.render(decodeUnicode(val))
-          } else if (typeof val === 'string') {
-            newItem[key] = decodeUnicode(val)
-          } else {
-            newItem[key] = val
-          }
-          
-        }
-        return newItem
-      })
+      expandedNews.value = []
+      todayNews.value = res.data.map((item) => ({
+        ...item,
+        hot_url: safeExternalUrl(decodeUnicode(item.hot_url)) ?? '',
+        hot_label: decodeUnicode(item.hot_label),
+        hot_tag: decodeUnicode(item.hot_tag),
+        hot_content: decodeUnicode(item.hot_content),
+        content: DOMPurify.sanitize(md.render(decodeUnicode(item.content))),
+      }))
     } else {
-      newsError.value = res.msg || '加载失败'
+      newsError.value = res.msg || t('app.error')
     }
   } catch (error) {
     console.error('Error fetching news:', error)
-    newsError.value = '网络错误'
+    newsError.value = t('app.networkError')
   } finally {
     newsLoading.value = false
   }
@@ -243,11 +242,11 @@ const closeNewsModal = () => {
   showNewsModal.value = false
 }
 
-const expandedNews = ref([])
+const expandedNews = ref<number[]>([])
 
-const toggleNewsContent = (idx) => {
+const toggleNewsContent = (idx: number) => {
   if (expandedNews.value.includes(idx)) {
-    expandedNews.value = expandedNews.value.filter(i => i !== idx)
+    expandedNews.value = expandedNews.value.filter((i) => i !== idx)
   } else {
     expandedNews.value.push(idx)
   }
@@ -278,21 +277,22 @@ const nextMonth = () => {
 
 // 跳转到今天
 const goToToday = () => {
-  selectedMonth.value = new Date()
-}
-
-// 跳转到GitHub
-const goToGitHub = () => {
-  window.open('https://github.com/datehoer/hot-rank-web', '_blank')
+  currentDate.value = new Date()
+  selectedMonth.value = currentDate.value
 }
 
 // 刷新按钮点击
+const refreshing = ref(false)
 const onRefresh = async () => {
+  refreshing.value = true
   try {
     await refresh()
-    fetchHotRank()
+    await fetchHotRank()
   } catch (e) {
     console.error('Failed to refresh data:', e)
+    error.value = t('app.networkError')
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -320,55 +320,49 @@ const fetchYellowCalendar = async () => {
 const saveSectionOrder = () => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(manualSectionOrder.value))
+    localStorage.setItem(STORAGE_KEY_HIDDEN, JSON.stringify(hiddenSections.value))
   } catch (err) {
     console.warn('保存排序到本地存储失败:', err)
   }
 }
 
 // 从本地存储读取排序
-const loadSectionOrder = () => {
+const loadSectionOrder = (key: string): unknown[] => {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    return saved ? JSON.parse(saved) : null
+    const saved = localStorage.getItem(key)
+    const values = saved ? JSON.parse(saved) : []
+    return Array.isArray(values) ? values : []
   } catch (err) {
     console.warn('从本地存储读取排序失败:', err)
-    return null
+    return []
   }
 }
 
+const hiddenSections = ref(
+  loadSectionOrder(STORAGE_KEY_HIDDEN).filter((name): name is string => typeof name === 'string'),
+)
+
 // 根据保存的排序和当前数据计算新的排序
-const calculateSectionOrder = (currentData, savedOrder) => {
-  const currentSectionNames = currentData.map((section) => section.name)
-
-  if (!savedOrder || !Array.isArray(savedOrder)) {
-    return currentSectionNames
+const calculateSectionOrder = (currentData: HotSection[], savedOrder: unknown[]) => {
+  const available = new Set(currentData.map((section) => section.name))
+  for (const name of hiddenSections.value) available.delete(name)
+  const orderedNames: string[] = []
+  for (const item of savedOrder) {
+    // Older versions stored numeric indices or labels with a country suffix.
+    const label = typeof item === 'number' ? currentData[item]?.name : item
+    if (typeof label !== 'string') continue
+    const plain = label.replace(/（(?:加拿大|德国|韩国|澳大利亚|新西兰)[^（）]*）$/, '')
+    const name = available.has(plain) ? plain : label
+    if (available.delete(name)) orderedNames.push(name)
   }
+  return [...orderedNames, ...available]
+}
 
-  const savedSectionNames = savedOrder
-    .map((item) => {
-      if (typeof item === 'number') {
-        return currentData[item]?.name
-      }
-      if (typeof item !== 'string') return item
-      const name = item.replace(/（(?:加拿大|德国|韩国|澳大利亚|新西兰)[^（）]*）$/, '')
-      return currentSectionNames.includes(name) ? name : item
-    })
-    .filter(Boolean)
-
-  const orderedNames = []
-  savedSectionNames.forEach((name) => {
-    if (currentSectionNames.includes(name)) {
-      orderedNames.push(name)
-    }
-  })
-
-  currentSectionNames.forEach((name) => {
-    if (!orderedNames.includes(name)) {
-      orderedNames.push(name)
-    }
-  })
-
-  return orderedNames
+function storyUrl(source: string, url: string) {
+  // Hacker News discussions use relative item links in the feed.
+  if (source === 'News Yc' && /^item\?id=\d+$/.test(url))
+    return 'https://news.ycombinator.com/' + url
+  return safeExternalUrl(url) ?? ''
 }
 
 // 获取热门排行榜数据
@@ -380,9 +374,15 @@ const fetchHotRank = async () => {
     const response = await getHotRank()
     if (response.code === 200) {
       const filteredData = response.data.filter((item) => item && Array.isArray(item.data))
-      data.value = filteredData
+      data.value = filteredData.map((section) => ({
+        ...section,
+        data: section.data.map((item) => ({
+          ...item,
+          hot_url: storyUrl(section.name, item.hot_url),
+        })),
+      }))
 
-      const savedOrder = loadSectionOrder()
+      const savedOrder = loadSectionOrder(STORAGE_KEY)
       manualSectionOrder.value = calculateSectionOrder(filteredData, savedOrder)
 
       saveSectionOrder()
@@ -398,16 +398,14 @@ const fetchHotRank = async () => {
 }
 
 // 按手动排序顺序的数据
-const sortedData = computed(() => {
-  return manualSectionOrder.value
-    .map((sectionName) => data.value.find((section) => section.name === sectionName))
-    .filter(Boolean)
-})
-
+const sectionsByName = computed(() => new Map(data.value.map((section) => [section.name, section])))
+const sortedData = computed(() =>
+  manualSectionOrder.value
+    .map((name) => sectionsByName.value.get(name))
+    .filter((section): section is HotSection => !!section),
+)
 const nonEmptySections = computed(() =>
-  (sortedData.value || []).filter(
-    (section) => section && Array.isArray(section.data) && section.data.length > 0,
-  ),
+  sortedData.value.filter((section) => section.data.length > 0),
 )
 
 // 打开排序弹窗
@@ -422,86 +420,89 @@ const closeSortModal = () => {
 
 // 重置排序
 const resetSort = () => {
-  manualSectionOrder.value = data.value.map((section) => section.name)
+  hiddenSections.value = []
+  manualSectionOrder.value = Array.from(sectionsByName.value.keys())
   saveSectionOrder()
 }
 
 // 拖拽相关函数
 const draggedIndex = ref(-1)
 
-const onDragStart = (event, index) => {
+const onDragStart = (event: DragEvent, index: number) => {
+  if (!event.dataTransfer) return
   draggedIndex.value = index
   event.dataTransfer.effectAllowed = 'move'
   event.dataTransfer.setData('text/plain', index.toString())
 }
 
-const onDragOver = (event) => {
+const onDragOver = (event: DragEvent) => {
   event.preventDefault()
-  event.dataTransfer.dropEffect = 'move'
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
 }
 
-const onDrop = (event, targetIndex) => {
+const onDrop = (event: DragEvent, targetIndex: number) => {
   event.preventDefault()
   event.stopPropagation()
 
-  const draggedIdx = draggedIndex.value
-  if (draggedIdx !== -1 && draggedIdx !== targetIndex) {
-    const newOrder = [...manualSectionOrder.value]
-    const draggedItem = newOrder[draggedIdx]
-
-    // 移除拖拽的项目
-    newOrder.splice(draggedIdx, 1)
-
-    // 在新位置插入
-    const insertIndex = draggedIdx < targetIndex ? targetIndex - 1 : targetIndex
-    newOrder.splice(insertIndex, 0, draggedItem)
-
-    manualSectionOrder.value = newOrder
-    // 保存到本地存储
-    saveSectionOrder()
-  }
-
+  moveSection(draggedIndex.value, targetIndex)
   draggedIndex.value = -1
+}
+
+function moveSection(from: number, to: number) {
+  const order = manualSectionOrder.value
+  if (from < 0 || from >= order.length || to < 0 || to >= order.length || from === to) return
+  const [name] = order.splice(from, 1)
+  order.splice(to, 0, name)
+  saveSectionOrder()
 }
 
 const onDragEnd = () => {
   draggedIndex.value = -1
 }
 
-const onDragEnter = (event) => {
+const onDragEnter = (event: DragEvent) => {
   event.preventDefault()
 }
 
-const onDragLeave = (event) => {
+const onDragLeave = (event: DragEvent) => {
   event.preventDefault()
 }
 
 // 组件挂载时获取数据
 onMounted(() => {
-  const savedLayout = localStorage.getItem(STORAGE_KEY_LAYOUT)
-  if (savedLayout) {
+  const savedLayout = Number(localStorage.getItem(STORAGE_KEY_LAYOUT))
+  if (Number.isInteger(savedLayout) && savedLayout >= 1 && savedLayout <= 6) {
     layout.value = savedLayout
   }
-
-  const savedIsDark = localStorage.getItem(STORAGE_KEY_THEME)
-  if (savedIsDark) {
-    isDark.value = savedIsDark === 'dark'
-  } else {
-    isDark.value = window.matchMedia('(prefers-color-scheme: dark)').matches
-  }
-  const savedIsWrap = localStorage.getItem(STORAGE_KEY_WRAP)
-  if (savedIsWrap) {
-    isWrap.value = savedIsWrap === 'true'
-  } else {
-    isWrap.value = false
-  }
-  applyTheme()
+  isWrap.value = localStorage.getItem(STORAGE_KEY_WRAP) === 'true'
+  systemTheme.addEventListener('change', syncTheme)
+  window.addEventListener('storage', onStorage)
   fetchHotRank()
 })
 
-function toggleTheme () {
-  isDark.value = !isDark.value
-  applyTheme()
+onBeforeUnmount(() => {
+  systemTheme.removeEventListener('change', syncTheme)
+  window.removeEventListener('storage', onStorage)
+})
+
+function onStorage(event: StorageEvent) {
+  if (event.key === STORAGE_KEY_THEME || event.key === null) syncTheme()
+}
+
+function syncTheme() {
+  const saved = localStorage.getItem(STORAGE_KEY_THEME)
+  const scheme = saved === 'light' || saved === 'dark' ? saved : 'light dark'
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
+  if (meta) meta.content = scheme
+  isDark.value = scheme === 'light dark' ? systemTheme.matches : scheme === 'dark'
+  document.documentElement.classList.toggle('dark', isDark.value)
+}
+
+function toggleTheme() {
+  const dark = !isDark.value
+  if (dark === systemTheme.matches) localStorage.removeItem(STORAGE_KEY_THEME)
+  else localStorage.setItem(STORAGE_KEY_THEME, dark ? 'dark' : 'light')
+  syncTheme()
 }
 
 const toggleWrap = () => {
@@ -509,45 +510,28 @@ const toggleWrap = () => {
   localStorage.setItem(STORAGE_KEY_WRAP, isWrap.value.toString())
 }
 
-function applyTheme () {
-  const cls = document.documentElement.classList
-  if (isDark.value) {
-    cls.add('dark')
-    localStorage.setItem(STORAGE_KEY_THEME, 'dark')
-  } else {
-    cls.remove('dark')
-    localStorage.setItem(STORAGE_KEY_THEME, 'light')
-  }
-}
-
-function toggleColPopover () {
+function openColumns() {
   inputCols.value = layout.value
-  showColPopover.value = !showColPopover.value
+  showColumns.value = true
 }
 
-function saveCols () {
+function saveCols() {
   const n = Number(inputCols.value)
-  if (!Number.isInteger(n) || n < 1 || n > 6) {
-    alert('请输入 1~6 的整数')
-    return
-  }
   layout.value = n
   localStorage.setItem(STORAGE_KEY_LAYOUT, n.toString())
-  showColPopover.value = false
+  showColumns.value = false
 }
 
-const containerMaxW = computed(() =>
-  layout.value > 3 ? 'max-w-8xl' : 'max-w-6xl'
-)
+const containerMaxW = computed(() => (layout.value > 3 ? 'max-w-none' : 'max-w-6xl'))
 
 // 删除指定下标的板块
-const removeSection = (idx) => {
+const removeSection = (idx: number) => {
   if (idx < 0 || idx >= manualSectionOrder.value.length) return
-  manualSectionOrder.value.splice(idx, 1)
+  hiddenSections.value.push(...manualSectionOrder.value.splice(idx, 1))
   saveSectionOrder()
 }
 
-const askAgentAboutTopic = (section, item, rank) => {
+const askAgentAboutTopic = (section: HotSection, item: HotItem, rank: number) => {
   agentAssistant.value?.openForTopic({
     title: item.hot_label,
     source: section.name,
@@ -555,93 +539,100 @@ const askAgentAboutTopic = (section, item, rank) => {
     url: item.hot_url,
   })
 }
-
 </script>
 
 <template>
-  <main class="p-10 font-mono text-black bg-white dark:bg-gray-900 dark:text-white mx-auto" :class="containerMaxW">
-    <h1 class="text-2xl font-bold mb-8">{{ t('app.title') }}</h1>
-
-    <div class="mb-6 space-x-2 flex justify-end">
-      <div class="relative inline-block">
-        <!-- 触发按钮 -->
-         <Bars3BottomLeftIcon
-            @click="toggleColPopover"
-            class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-          />
-
-        <!-- Popover 气泡 -->
-        <div
-          v-if="showColPopover"
-          class="absolute left-1/2 -translate-x-1/2 -top-3 -translate-y-full
-                bg-black text-white rounded px-3 py-2 w-48 z-50"
-        >
-          <div class="text-xs mb-1">{{ t('app.colCount') }} (1-6):</div>
-          <input
-            v-model="inputCols"
-            type="number"
-            min="1"
-            max="6"
-            class="w-full mb-2 text-center text-black border rounded"
-          />
-          <button
-            @click="saveCols"
-            class="w-full text-xs bg-white text-black py-1 rounded hover:bg-gray-100"
-          >
-            {{ t('app.save') }}
-          </button>
-
-          <!-- 箭头 -->
-          <div
-            class="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-full
-                  w-3 h-3 bg-black rotate-45"
-          ></div>
-        </div>
-      </div>
-      <!-- 换行 / 不换行切换 -->
-      <button
-        @click="toggleWrap"
-        class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-      >
-        <EyeIcon v-if="!isWrap"  class="h-full w-full" />
-        <EyeSlashIcon v-else class="h-full w-full" />
-      </button>
-      <bell-icon class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer" @click="openNewsModal" />
-      <musical-note-icon
-        @click="openMusicPlayer"
-        class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-      />
-      <calendar-days-icon
-        @click="openCalendarModal"
-        class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-      />
-      <adjustments-horizontal-icon
-        @click="openSortModal"
-        class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-      />
-      <chat-bubble-oval-left-ellipsis-icon
-        class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-        @click="goToGitHub"
-      />
-      <language-icon
-        class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-        @click="toggleLang"
-      />
-      <RssMenu />
-      <rocket-launch-icon
-        class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-        @click="onRefresh"
-      />
-      <button
-        @click="toggleTheme"
-        class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800
-              h-8 w-8 cursor-pointer rounded"
-      >
-        <MoonIcon v-if="!isDark" class="h-full w-full" />
-        <SunIcon  v-else      class="h-full w-full" />
-      </button>
+  <main
+    class="mx-auto bg-white p-4 font-mono text-black sm:p-8 lg:p-10 dark:bg-gray-900 dark:text-white"
+    :class="containerMaxW"
+  >
+    <div class="mb-4 flex items-center justify-between gap-2 sm:mb-8">
+      <h1 class="text-2xl font-bold">{{ t('app.title') }}</h1>
+      <AgentAssistant ref="agentAssistant" />
     </div>
-    
+
+    <div
+      role="group"
+      :aria-label="t('app.tools')"
+      class="mb-6 flex flex-wrap justify-end gap-1 max-[520px]:grid max-[520px]:grid-cols-6 max-[520px]:justify-items-center"
+    >
+      <ToolButton :label="t('app.colCount')" aria-haspopup="dialog" @click="openColumns">
+        <Bars3BottomLeftIcon />
+      </ToolButton>
+      <ToolButton :label="t('app.wrap')" :aria-pressed="isWrap" @click="toggleWrap">
+        <EyeSlashIcon v-if="isWrap" />
+        <EyeIcon v-else />
+      </ToolButton>
+      <ToolButton :label="t('app.todayNews')" aria-haspopup="dialog" @click="openNewsModal">
+        <BellIcon />
+      </ToolButton>
+      <ToolButton :label="t('app.musicPlayer')" aria-haspopup="dialog" @click="openMusicPlayer">
+        <MusicalNoteIcon />
+      </ToolButton>
+      <ToolButton
+        :label="t('app.calendarAndAlmanac')"
+        aria-haspopup="dialog"
+        @click="openCalendarModal"
+      >
+        <CalendarDaysIcon />
+      </ToolButton>
+      <ToolButton :label="t('app.sort')" aria-haspopup="dialog" @click="openSortModal">
+        <AdjustmentsHorizontalIcon />
+      </ToolButton>
+      <a
+        class="tool-button"
+        href="https://github.com/datehoer/hot-rank-web"
+        title="GitHub"
+        aria-label="GitHub"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <ChatBubbleOvalLeftEllipsisIcon />
+      </a>
+      <ToolButton :label="t('app.language')" @click="toggleLang">
+        <LanguageIcon />
+      </ToolButton>
+      <RssMenu />
+      <ToolButton
+        :label="t('app.refresh')"
+        :disabled="loading || refreshing"
+        :aria-busy="refreshing"
+        class="disabled:opacity-50"
+        @click="onRefresh"
+      >
+        <RocketLaunchIcon />
+      </ToolButton>
+      <ToolButton :label="t('app.darkMode')" :aria-pressed="isDark" @click="toggleTheme">
+        <SunIcon v-if="isDark" />
+        <MoonIcon v-else />
+      </ToolButton>
+    </div>
+
+    <AppDialog
+      v-if="showColumns"
+      :title="t('app.colCount')"
+      class="max-w-sm"
+      @close="showColumns = false"
+    >
+      <form class="space-y-3" @submit.prevent="saveCols">
+        <label class="block" for="columns">{{ t('app.columnHelp') }} (1–6)</label>
+        <input
+          id="columns"
+          v-model="inputCols"
+          type="number"
+          required
+          min="1"
+          max="6"
+          step="1"
+          autofocus
+          class="w-full rounded border p-2 dark:border-gray-600 dark:bg-gray-900"
+        />
+        <button type="submit" class="w-full rounded bg-black p-2 text-white dark:bg-gray-700">
+          {{ t('app.save') }}
+        </button>
+      </form>
+    </AppDialog>
+
     <SortSettingsModal
       :show="showSortModal"
       :sections="sortedData"
@@ -649,6 +640,7 @@ const askAgentAboutTopic = (section, item, rank) => {
       @close="closeSortModal"
       @reset="resetSort"
       @remove="removeSection"
+      @move="moveSection"
       @drag-start="onDragStart"
       @drag-over="onDragOver"
       @drop="onDrop"
@@ -688,26 +680,29 @@ const askAgentAboutTopic = (section, item, rank) => {
     />
 
     <!-- 加载状态 -->
-    <div v-if="loading" class="text-center py-8">
+    <div v-if="loading" role="status" class="text-center py-8">
       <div class="text-lg">{{ t('app.loading') }}</div>
     </div>
 
     <!-- 错误状态 -->
-    <div v-else-if="error" class="text-center py-8">
+    <div v-else-if="error" role="alert" class="text-center py-8">
       <div class="text-red-600 mb-4">{{ error }}</div>
-      <button @click="fetchHotRank" class="border px-4 py-2 hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-700">
+      <button
+        @click="fetchHotRank"
+        class="border px-4 py-2 hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-700"
+      >
         {{ t('app.reload') }}
       </button>
     </div>
 
     <!-- 数据展示 -->
     <div
-      v-else-if="data.length > 0"
-      class="grid gap-8 grid-cols-1"
-      :style="{ gridTemplateColumns: `repeat(${layout}, minmax(0,1fr))` }"
+      v-else-if="nonEmptySections.length"
+      class="rank-grid grid"
+      :style="{ '--columns': layout }"
     >
-      <div v-for="section in nonEmptySections" :key="section.name" class="mb-12">
-        <h2 class="text-xl border-b border-black dark:border-gray-400 pb-1 font-bold">
+      <div v-for="section in nonEmptySections" :key="section.name" class="min-w-0 mb-6 sm:mb-12">
+        <h2 class="break-words text-xl border-b border-black dark:border-gray-400 pb-1 font-bold">
           {{ section.name }}
         </h2>
         <div v-if="section.insert_time" class="text-sm text-gray-600 dark:text-gray-400 mt-1">
@@ -715,27 +710,20 @@ const askAgentAboutTopic = (section, item, rank) => {
           <span> {{ t('app.itemCount') }}: {{ section.data.length }} </span>
         </div>
 
-        <ul
-          class="mt-4 space-y-2 list-none overflow-y-auto max-h-80"
-        >
+        <ul :aria-label="section.name" class="mt-4 space-y-2 list-none overflow-y-auto max-h-80">
           <li
             v-for="(item, i) in section.data"
             :key="i"
             class="group flex justify-between items-center gap-3 rounded-sm px-1 hover:bg-gray-50 dark:hover:bg-gray-800"
             :title="item.hot_label"
           >
-            <div
-              :class="[
-                'min-w-0 flex-1',
-                isWrap ? 'whitespace-normal break-words' : 'truncate'
-              ]"
-            >
+            <div :class="['min-w-0 flex-1', isWrap ? 'whitespace-normal break-words' : 'truncate']">
               <span class="font-mono text-sm inline-block w-10 text-left">#{{ i + 1 }}</span>
               <a
-                :href="item.hot_url"
+                :href="item.hot_url || undefined"
                 class="border-b border-dashed border-black dark:border-gray-400 hover:underline"
                 target="_blank"
-                rel="noopener noreferrer" 
+                rel="noopener noreferrer"
               >
                 {{ item.hot_label }}
               </a>
@@ -743,10 +731,10 @@ const askAgentAboutTopic = (section, item, rank) => {
             <button
               type="button"
               class="topic-agent-button shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100"
-              :aria-label="`向热点助手询问：${item.hot_label}`"
+              :aria-label="`${t('app.askAi')} · ${item.hot_label}`"
               @click="askAgentAboutTopic(section, item, i + 1)"
             >
-              问 AI
+              {{ t('app.askAi') }}
             </button>
             <!-- <code class="ml-2 px-1 py-0.5 text-sm">
               {{ item.hot_value }}
@@ -757,16 +745,40 @@ const askAgentAboutTopic = (section, item, rank) => {
     </div>
 
     <!-- 空数据状态 -->
-    <div v-else class="text-center py-8">
+    <div v-else role="status" class="text-center py-8">
       <div class="text-gray-500 dark:text-gray-400">{{ t('app.noData') }}</div>
     </div>
 
-    <div class="text-center text-gray-500 dark:text-gray-400 mt-16">-----------------------------</div>
-    <AgentAssistant ref="agentAssistant" />
+    <hr class="mx-auto mb-20 mt-10 max-w-xs border-dashed border-gray-500" />
   </main>
 </template>
 
 <style scoped>
+@media (min-width: 761px) {
+  main:has(.agent-panel[open]) {
+    padding-right: 508px;
+    max-width: calc(72rem + 468px);
+  }
+}
+
+/* Keep the saved column count as a ceiling, including when zoomed. */
+.rank-grid {
+  --gap: 2rem;
+  --preferred: calc((100% + var(--gap)) / var(--columns) - var(--gap));
+  gap: var(--gap);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(16rem, var(--preferred))), 1fr));
+}
+
+/* Defer long lists after the first three rows, even at the six-column maximum. */
+.rank-grid > div:nth-child(n + 19) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 25rem;
+}
+
+.rank-grid a:focus-visible {
+  outline-offset: -2px;
+}
+
 .topic-agent-button {
   border: 1px solid currentColor;
   border-radius: 4px;
@@ -775,14 +787,16 @@ const askAgentAboutTopic = (section, item, rank) => {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   line-height: 1.4;
-  transition: opacity 120ms ease, background-color 120ms ease;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease;
 }
 
 .topic-agent-button:hover,
 .topic-agent-button:focus-visible {
   background: #111;
   color: #fff;
-  outline: none;
+  outline-offset: -2px;
 }
 
 :global(.dark) .topic-agent-button:hover,
@@ -796,6 +810,4 @@ const askAgentAboutTopic = (section, item, rank) => {
     opacity: 1;
   }
 }
-
-
 </style>

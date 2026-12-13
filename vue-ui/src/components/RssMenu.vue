@@ -1,66 +1,48 @@
-<script setup>
-import { onUnmounted, ref } from 'vue'
+<script setup lang="ts">
+import { useId } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { RssIcon } from '@heroicons/vue/16/solid'
+import ToolButton from './ToolButton.vue'
 
-const showMenu = ref(false)
-const hideTimer = ref(null)
-
-function clearHideTimer() {
-  if (hideTimer.value) {
-    clearTimeout(hideTimer.value)
-    hideTimer.value = null
-  }
-}
-
-function scheduleHide() {
-  clearHideTimer()
-  hideTimer.value = setTimeout(() => {
-    showMenu.value = false
-    hideTimer.value = null
-  }, 3000)
-}
-
-function toggleMenu() {
-  if (showMenu.value) {
-    showMenu.value = false
-    clearHideTimer()
-  } else {
-    showMenu.value = true
-    scheduleHide()
-  }
-}
-
-onUnmounted(clearHideTimer)
+const { t } = useI18n()
+const id = useId()
+const supportsPopover = 'popover' in HTMLElement.prototype
 </script>
 
 <template>
-  <div class="relative inline-block">
-    <RssIcon
-      class="px-2 py-1 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 h-8 w-8 cursor-pointer"
-      @click="toggleMenu"
-    />
-    <div
-      v-if="showMenu"
-      class="absolute right-0 mt-2 bg-white dark:bg-gray-800 text-black dark:text-white rounded border border-gray-200 dark:border-gray-700 shadow-lg px-2 py-2 w-56 z-50"
-      @mouseenter="clearHideTimer"
-      @mouseleave="scheduleHide"
+  <ToolButton v-if="supportsPopover" :label="t('app.rss')" :popovertarget="id">
+    <RssIcon />
+  </ToolButton>
+  <!-- Older browsers show both links inline. -->
+  <div
+    :id="id"
+    popover
+    class="rounded border border-gray-200 bg-white p-2 text-sm text-black shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-white"
+  >
+    <a
+      v-for="(label, path) in { feed_with_ai: 'aiRss', feed: 'standardRss' }"
+      :key="path"
+      :href="'/' + path"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="block rounded px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700"
     >
-      <a
-        href="https://www.hotday.uk/feed_with_ai"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="block text-xs px-2 py-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-      >
-        AI增强RSS
-      </a>
-      <a
-        href="https://www.hotday.uk/feed"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="block text-xs px-2 py-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
-      >
-        标准RSS
-      </a>
-    </div>
+      {{ t('app.' + label) }}
+    </a>
   </div>
 </template>
+
+<style scoped>
+[popover] {
+  margin: auto;
+}
+@supports (position-area: bottom) {
+  [popover] {
+    inset: auto;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-inline, flip-block;
+    margin: 0.25rem 0;
+    justify-self: end;
+  }
+}
+</style>

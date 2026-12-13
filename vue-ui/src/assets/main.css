@@ -3,10 +3,56 @@
 @tailwind utilities;
 
 @layer base {
-    body {
-        @apply bg-white text-black;
-    }
-    .dark body {
-        @apply bg-[#111827] text-gray-200;
-    }
+  body {
+    @apply bg-white text-black;
+  }
+  .dark body {
+    @apply bg-[#111827] text-gray-200;
+  }
+  html {
+    color-scheme: light dark;
+  }
+  html:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+  }
+  html:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+  }
+
+  :focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+
+  .dark :focus-visible {
+    outline-color: #93c5fd;
+  }
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@layer components {
+  .tool-button {
+    @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded hover:bg-gray-100 dark:hover:bg-gray-800;
+  }
+  .tool-button svg {
+    @apply h-5 w-5;
+  }
+  .tool-button[aria-pressed='true'] {
+    @apply bg-gray-100 dark:bg-gray-700;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  .vinyl.animate-spin-slow {
+    animation: none !important;
+  }
+  .tonearm,
+  .topic-agent-button {
+    transition: none !important;
+  }
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   ArrowLeftIcon,
@@ -84,7 +85,12 @@ type AgentStage =
   | 'stopped'
   | 'error'
 
+const { t } = useI18n()
 const isOpen = ref(false)
+const launcher = ref<HTMLButtonElement | null>(null)
+const panel = ref<HTMLDialogElement | null>(null)
+const fullScreen = window.matchMedia('(max-width: 760px)')
+let invoker: HTMLElement | null = null
 const draft = ref('')
 const topicContext = ref<TopicContext | null>(null)
 const turns = ref<ConversationTurn[]>([])
@@ -190,15 +196,35 @@ const focusInput = async () => {
   inputElement.value?.focus()
 }
 
+// The full-screen assistant blocks the page. On desktop the feed remains usable.
+function showPanel() {
+  const el = panel.value
+  if (!isOpen.value || !el) return
+  if (el.open && el.matches(':modal') !== fullScreen.matches) el.close()
+  if (!el.open) {
+    if (fullScreen.matches) el.showModal()
+    else el.show()
+  }
+  inputElement.value?.focus()
+}
+
 const open = (entrySource: 'global' | 'rank_card' = 'global') => {
+  invoker = document.activeElement instanceof HTMLElement ? document.activeElement : null
   isOpen.value = true
   void loadSources()
-  void focusInput()
+  void nextTick(showPanel)
   trackAgentEvent('agent_panel_open', { entry_source: entrySource })
 }
 
 const close = () => {
+  if (!isOpen.value) return
+  panel.value?.close()
   isOpen.value = false
+  void nextTick(() => {
+    const target = invoker?.isConnected && invoker !== document.body ? invoker : launcher.value
+    target?.focus({ preventScroll: true })
+    invoker = null
+  })
   sourcePickerOpen.value = false
   trackAgentEvent('agent_panel_close', {
     run_active: isRunning.value,
@@ -285,7 +311,14 @@ const handleDocumentPointerDown = (event: PointerEvent) => {
 }
 
 const handleDocumentKeydown = (event: KeyboardEvent) => {
-  if (event.key !== 'Escape' || !sourcePickerOpen.value) return
+  if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+  if (!sourcePickerOpen.value) {
+    if (!fullScreen.matches && event.target instanceof Node && panel.value?.contains(event.target)) {
+      close()
+    }
+    return
+  }
+  event.preventDefault()
   closeSourcePicker()
   sourceButtonElement.value?.focus()
 }
@@ -378,8 +411,10 @@ const completeToolCall = (data: Record<string, unknown>) => {
 }
 
 const executionSummary = (turn: ConversationTurn) => {
-  const running = [...turn.executionItems].reverse().find((item) => item.status === 'running')
-  if (running) return running.label
+  for (let i = turn.executionItems.length - 1; i >= 0; i--) {
+    const item = turn.executionItems[i]
+    if (item.status === 'running') return item.label
+  }
   return `${turn.executionItems.length} 项执行记录`
 }
 
@@ -599,7 +634,7 @@ const isTurnFinalized = (turn: ConversationTurn) =>
   ['completed', 'stopped', 'error'].includes(stage.value)
 
 const handleComposerKeydown = (event: KeyboardEvent) => {
-  if (event.key === 'Enter' && !event.shiftKey) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault()
     void send()
   }
@@ -615,7 +650,7 @@ const visibleCitations = (turn: ConversationTurn) =>
   turn.citations.filter((citation) => safeExternalUrl(citation.url))
 
 onMounted(() => {
-  void loadSources()
+  fullScreen.addEventListener('change', showPanel)
   document.addEventListener('pointerdown', handleDocumentPointerDown)
   document.addEventListener('keydown', handleDocumentKeydown)
 
@@ -630,6 +665,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
+  fullScreen.removeEventListener('change', showPanel)
   controller.value?.abort()
   document.removeEventListener('pointerdown', handleDocumentPointerDown)
   document.removeEventListener('keydown', handleDocumentKeydown)
@@ -641,17 +677,27 @@ defineExpose({ open, openForTopic })
 <template>
   <button
     v-if="!isOpen"
+    ref="launcher"
     type="button"
     class="agent-launcher"
-    aria-label="打开热点助手"
+    :aria-label="t('app.openAssistant')"
+    :title="t('app.openAssistant')"
+    aria-haspopup="dialog"
     @click="openLauncher"
   >
     <RocketLaunchIcon aria-hidden="true" />
-    <span>热点助手</span>
+    <span>{{ t('app.openAssistant') }}</span>
   </button>
 
   <Transition name="agent-panel">
-    <aside v-if="isOpen" class="agent-panel" aria-label="热点助手" aria-live="polite">
+    <dialog
+      v-if="isOpen"
+      ref="panel"
+      class="agent-panel"
+      lang="zh-CN"
+      aria-label="热点助手"
+      @close="!panel?.open && close()"
+    >
       <header class="agent-header">
         <button type="button" class="agent-mobile-back" aria-label="返回" @click="close">
           <ArrowLeftIcon />
@@ -875,6 +921,7 @@ defineExpose({ open, openForTopic })
           </div>
         </div>
 
+        <span class="sr-only" role="status">{{ stage === 'idle' ? '' : stageLabels[stage] }}</span>
         <div class="agent-composer" :data-running="isRunning">
           <textarea
             ref="inputElement"
@@ -919,7 +966,7 @@ defineExpose({ open, openForTopic })
           </div>
         </div>
       </footer>
-    </aside>
+    </dialog>
   </Transition>
 </template>
 
@@ -955,13 +1002,23 @@ defineExpose({ open, openForTopic })
   height: 24px;
 }
 
+.agent-panel[open] {
+  display: flex;
+}
+
 .agent-panel {
   position: fixed;
+  left: auto;
+  margin: 0;
+  padding: 0;
+  height: auto;
+  max-height: none;
+  max-width: none;
+  overscroll-behavior: contain;
   top: 24px;
   right: 24px;
   bottom: 24px;
   z-index: 80;
-  display: flex;
   width: min(460px, calc(100vw - 48px));
   min-width: 420px;
   flex-direction: column;
@@ -1849,10 +1906,10 @@ defineExpose({ open, openForTopic })
 
 @media (max-width: 760px) {
   .agent-launcher {
-    right: 16px;
-    bottom: 18px;
-    width: 54px;
-    height: 54px;
+    position: static;
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
     justify-content: center;
     padding: 0;
   }
