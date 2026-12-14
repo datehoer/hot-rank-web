@@ -1,0 +1,4 @@
+interface:
+  display_name: "HotDay 中文杂志编辑"
+  short_description: "为 HotDay 全球早晚刊撰稿、改稿，核对事实与来源，保留自然的书面中文"
+  default_prompt: "请用 $hotday-writing 根据这些材料撰写 HotDay 晚刊稿件，保留关键事实、原文链接和必要的限定。"

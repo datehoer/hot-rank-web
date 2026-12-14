@@ -8,6 +8,11 @@ from bs4 import BeautifulSoup
 from urllib.parse import urlsplit
 
 from hotrank.agent.safe_fetcher import safe_fetch_text, validate_source_url
+from hotrank.detail_sources import ARTICLE_SITES
+from hotrank.services.article_detail import ARTICLE_PARSERS
+
+
+_ARTICLE_HOSTS = {site.host: key for key, site in ARTICLE_SITES.items()}
 
 async def remove_img_tags(html_content):
     if not html_content:
@@ -20,7 +25,12 @@ async def remove_img_tags(html_content):
 async def parse_detail(needKnowList):
     for needKnow in needKnowList:
         if "hot_url" in needKnow:
-            if "thepaper.cn" in needKnow['hot_url']:
+            parsed = urlsplit(needKnow["hot_url"])
+            platform = _ARTICLE_HOSTS.get(parsed.hostname)
+            if platform:
+                if ARTICLE_SITES[platform].accepts_path(parsed.path):
+                    await ARTICLE_PARSERS[platform](needKnow)
+            elif "thepaper.cn" in needKnow['hot_url']:
                 needKnow = await parse_pengpai(needKnow)
             elif "36kr.com" in needKnow['hot_url']:
                 needKnow = await parse_36kr(needKnow)

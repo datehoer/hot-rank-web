@@ -4,11 +4,13 @@ import logging
 from hotrank.agent.tool_registry import SUPPORTED_SEARCH_PLATFORMS
 from hotrank.cache import redis_cache
 from hotrank.source_catalog import LOCAL_SOURCE_CARDS
+from hotrank.press_sources import PRESS
 
 
 QUERY_SOURCES_REDIS_KEY = "agent:query:sources"
 
 SOURCE_LABELS = {
+    **{key: s.name for key, s in PRESS.items()},
     "36kr": "36氪",
     "3dm": "3DM",
     "52pj": "吾爱破解",

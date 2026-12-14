@@ -10,9 +10,11 @@ from parse_detail import (
 from hotrank.schemas import ToolResult, ToolError, ToolMeta
 from hotrank.agent.safe_fetcher import SafeFetchError, validate_source_url
 from hotrank.analytics import track_event
+from hotrank.services.article_detail import ARTICLE_PARSERS
 
 
 DETAIL_PARSERS = {
+    **ARTICLE_PARSERS,
     "wallstreetcn": parse_awatmt,
     "36kr": parse_36kr,
     "ithome": parse_ithome,
@@ -179,6 +181,10 @@ async def get_topic_detail(topic_id, platform, pg_pool, expected_url: str):
     untrusted_content, content_truncated = wrap_untrusted_source_content(
         content
     )
+    # Attribution comes from the same external page as the article.
+    for key in ("article_credit", "article_published_at", "article_date", "article_kind"):
+        if parsed.get(key):
+            untrusted_content[key] = parsed[key]
 
     return ToolResult(
         ok=True,

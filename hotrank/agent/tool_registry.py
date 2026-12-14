@@ -1,4 +1,6 @@
 from hotrank.source_catalog import LOCAL_SOURCE_CARDS
+from hotrank.detail_sources import ARTICLE_SITES
+from hotrank.press_sources import PRESS
 
 
 SUPPORTED_SEARCH_PLATFORMS = [
@@ -80,12 +82,15 @@ SUPPORTED_SEARCH_PLATFORMS = [
 ]
 SUPPORTED_SEARCH_PLATFORMS += [card["tablename"] for card in LOCAL_SOURCE_CARDS]
 
+SUPPORTED_SEARCH_PLATFORMS.extend(PRESS)
+
 SUPPORTED_DETAIL_PLATFORMS = [
     "wallstreetcn",
     "36kr",
     "ithome",
     "pengpai",
     "shaoshupai_hot",
+    *ARTICLE_SITES,
 ]
 
 

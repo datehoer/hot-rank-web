@@ -1,0 +1,11 @@
+[
+  {"name":"ADEL","original":"아델","context":["ADEL-Y01","사노피"],"source":"https://adelpharm.com/en/pipeline-en/adel-y01/"},
+  {"name":"Oscotec","original":"오스코텍","source":"https://oscotec.com/science/pipeline/adel-y01"},
+  {"name":"GenON","original":"제논","context":["제노스","GenOS","생성형 AI"],"conflicts":["Xenon"],"source":"https://www.genon.ai/"},
+  {"name":"Destinpower","original":"데스틴파워","source":"https://destinpower.com/CompanyOverview"},
+  {"name":"MDSKorea","original":"엠디에스코리아","source":"https://www.mdskor.com/91"},
+  {"name":"Bumhan Mecatec","original":"범한메카텍","source":"https://www.bumhanmecatec.com/"},
+  {"name":"E9pay","original":"이나인페이","source":"https://www.e9pay.co.kr/"},
+  {"name":"PGT","original":"피지티","context":["전해질","정밀화학","육불화인산리튬"],"source":"https://www.pgtchem.com/"},
+  {"name":"Dabeeo","original":"다비오","context":["공간정보","어스아이","위성"],"source":"https://dabeeo.com/"}
+]

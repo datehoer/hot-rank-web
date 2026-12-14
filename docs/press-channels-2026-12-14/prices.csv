@@ -1,0 +1,193 @@
+﻿渠道,模型标识,类别,可用分组（配置）,网关输入 USD/百万 Token,网关输出 USD/百万 Token,单价口径,本轮请求数,收到了非空结果,本轮网关合计 USD,网关原始计费规则（非上游账单）
+OpenAI-kisger,gpt-4.1,文本或多模态,kisger,2,8,倍率换算,0,0,,model_ratio=1 / completion_ratio=4
+OpenAI-kisger,gpt-4.1-2025-04-14,文本或多模态,kisger,2,8,倍率换算,0,0,,model_ratio=1 / completion_ratio=4
+OpenAI-kisger,gpt-4.1-mini,文本或多模态,kisger,0.4,1.6,倍率换算,0,0,,model_ratio=0.2 / completion_ratio=4
+OpenAI-kisger,gpt-4.1-mini-2025-04-14,文本或多模态,kisger,0.4,1.6,倍率换算,0,0,,model_ratio=0.2 / completion_ratio=4
+OpenAI-kisger,gpt-4o,文本或多模态,kisger,2.5,10,倍率换算,0,0,,model_ratio=1.25 / completion_ratio=4
+OpenAI-kisger,gpt-4o-2024-08-06,文本或多模态,kisger,2.5,10,倍率换算,0,0,,model_ratio=1.25 / completion_ratio=4
+OpenAI-kisger,gpt-4o-2024-11-20,文本或多模态,kisger,2.5,10,倍率换算,0,0,,model_ratio=1.25 / completion_ratio=4
+OpenAI-kisger,gpt-4o-mini,文本或多模态,kisger,0.15,0.6,倍率换算,0,0,,model_ratio=0.075 / completion_ratio=4
+OpenAI-kisger,gpt-4o-mini-2024-07-18,文本或多模态,kisger,0.15,0.6,倍率换算,0,0,,model_ratio=0.075 / completion_ratio=4
+OpenAI-kisger,gpt-4o-mini-transcribe,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 1.25 + c * 5)"
+OpenAI-kisger,gpt-4o-mini-transcribe-2025-03-20,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 1.25 + c * 5)"
+OpenAI-kisger,gpt-4o-mini-transcribe-2025-12-15,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 1.25 + c * 5)"
+OpenAI-kisger,gpt-4o-mini-tts,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=0.3 / completion_ratio=4
+OpenAI-kisger,gpt-4o-mini-tts-2025-03-20,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=0.3 / completion_ratio=4
+OpenAI-kisger,gpt-4o-mini-tts-2025-12-15,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 0.6 + ao * 12)"
+OpenAI-kisger,gpt-4o-transcribe,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=1.25 / completion_ratio=4
+OpenAI-kisger,gpt-4o-transcribe-diarize,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 2.5 + c * 10)"
+OpenAI-kisger,gpt-5-search-api,文本或多模态,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=8
+OpenAI-kisger,gpt-5-search-api-2025-10-14,文本或多模态,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=8
+OpenAI-kisger,gpt-5.1,文本或多模态,kisger,1.07,8.49999975,倍率换算,0,0,,model_ratio=0.535 / completion_ratio=7.943925
+OpenAI-kisger,gpt-5.1-2025-11-13,文本或多模态,kisger,1.25,10,倍率换算,0,0,,model_ratio=0.625 / completion_ratio=8
+OpenAI-kisger,gpt-5.2,文本或多模态,kisger,0.25,2,倍率换算,0,0,,model_ratio=0.125 / completion_ratio=8
+OpenAI-kisger,gpt-5.2-2025-12-11,文本或多模态,kisger,1.75,14,倍率换算,0,0,,model_ratio=0.875 / completion_ratio=8
+OpenAI-kisger,gpt-5.2-pro,文本或多模态,kisger,18.9,151.2,倍率换算,0,0,,model_ratio=9.45 / completion_ratio=8
+OpenAI-kisger,gpt-5.2-pro-2025-12-11,文本或多模态,kisger,21,168,倍率换算,0,0,,model_ratio=10.5 / completion_ratio=8
+OpenAI-kisger,gpt-5.3-codex,文本或多模态,kisger,1.75,14,倍率换算,0,0,,model_ratio=0.875 / completion_ratio=8
+OpenAI-kisger,gpt-5.4,文本或多模态,kisger,2.5,15,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 2.5 + c * 15 + cr * 0.25) : tier(""long_context"", p * 5 + c * 22.5 + cr * 0.5)"
+OpenAI-kisger,gpt-5.4-2026-03-05,文本或多模态,kisger,2.5,15,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 2.5 + c * 15 + cr * 0.25) : tier(""long_context"", p * 5 + c * 22.5 + cr * 0.5)"
+OpenAI-kisger,gpt-5.4-mini,文本或多模态,kisger,0.75,4.5,倍率换算,1,1,0.002706,model_ratio=0.375 / completion_ratio=6
+OpenAI-kisger,gpt-5.4-mini-2026-03-17,文本或多模态,kisger,0.75,4.5,倍率换算,0,0,,model_ratio=0.375 / completion_ratio=6
+OpenAI-kisger,gpt-5.4-nano,文本或多模态,kisger,0.2,1.25,倍率换算,0,0,,model_ratio=0.1 / completion_ratio=6.25
+OpenAI-kisger,gpt-5.4-nano-2026-03-17,文本或多模态,kisger,0.2,1.25,倍率换算,0,0,,model_ratio=0.1 / completion_ratio=6.25
+OpenAI-kisger,gpt-5.4-pro,文本或多模态,kisger,30,180,第一档，长上下文见规则,0,0,,"len <= 272000 
+  ? tier(""standard"", p * 30 + c * 180) 
+  : tier(""long_context"", p * 60 + c * 270)"
+OpenAI-kisger,gpt-5.4-pro-2026-03-05,文本或多模态,kisger,30,180,第一档，长上下文见规则,0,0,,"len <= 272000 
+  ? tier(""standard"", p * 30 + c * 180) 
+  : tier(""long_context"", p * 60 + c * 270)"
+OpenAI-kisger,gpt-5.5,文本或多模态,kisger,5,30,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 5 + c * 30 + cr * 0.5) : tier(""long_context"", p * 10 + c * 45 + cr * 1)"
+OpenAI-kisger,gpt-5.5-2026-04-23,文本或多模态,kisger,5,30,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 5 + c * 30 + cr * 0.5) : tier(""long_context"", p * 10 + c * 45 + cr * 1)"
+OpenAI-kisger,gpt-5.5-pro,文本或多模态,kisger,30,180,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p *30 + c * 180 ) : tier(""long_context"", p * 60 + c * 270)"
+OpenAI-kisger,gpt-5.5-pro-2026-04-23,文本或多模态,kisger,30,180,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p *30 + c * 180 ) : tier(""long_context"", p * 60 + c * 270)"
+OpenAI-kisger,gpt-5.6-luna,文本或多模态,kisger,0.2,1.2,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 0.2 + c * 1.2 + cr * 0.02 + cc * 0.25) : tier(""context_272000"", p * 0.4 + c * 1.8 + cr * 0.04 + cc * 0.5)"
+OpenAI-kisger,gpt-5.6-sol,文本或多模态,kisger,5.5,33,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 5.5 + c * 33 + cr * 0.55 + cc * 6.875) : tier(""context_272000"", p * 11 + c * 49.5 + cr * 1.1 + cc * 13.75)"
+OpenAI-kisger,gpt-5.6-terra,文本或多模态,kisger,2,12,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 12 + cr * 0.2 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 18 + cr * 0.4 + cc * 5)"
+OpenAI-kisger,gpt-6-astra,文本或多模态,kisger,10,50,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 10 + c * 50 + cr * 1 + cc * 12.5) : tier(""long_context"", p * 20 + c * 75 + cr * 2 + cc * 25)"
+OpenAI-kisger,gpt-6-astra-healthcare,专用,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-6-luna,文本或多模态,kisger,0.1,0.5,第一档，长上下文见规则,7,7,0.004186,"len < 272000 ? tier(""standard"", p * 0.1 + c * 0.5 + cr * 0.01 + cc * 0.125) : tier(""context_272000"", p * 0.2 + c * 0.75 + cr * 0.02 + cc * 0.25)"
+OpenAI-kisger,gpt-6-luna-healthcare,专用,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-6-sol,文本或多模态,kisger,2,10,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.2 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 15 + cr * 0.4 + cc * 5)"
+OpenAI-kisger,gpt-6.1-sol,文本或多模态,kisger,2,10,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.1 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 15 + cr * 0.2 + cc * 5)"
+OpenAI-kisger,gpt-6.1-sol-healthcare,专用,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-6.1-terra,文本或多模态,kisger,1,5,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 1 + c * 5 + cr * 0.05 + cc * 1.25 + cc12h * 2.5) : tier(""long_context"", p * 2 + c * 7.5 + cr * 0.1 + cc * 2.5 + cc12h * 5)"
+OpenAI-kisger,gpt-6.1-terra-healthcare,专用,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-6.2-astra,文本或多模态,kisger,8,40,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 8 + c * 40 + cr * 0.4 + cc * 10 + cc12h * 20) : tier(""long_context"", p * 16 + c * 60 + cr * 0.8 + cc * 20 + cc12h * 40)"
+OpenAI-kisger,gpt-6.2-astra-healthcare,专用,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-6.2-sol,文本或多模态,kisger,2,10,第一档，长上下文见规则,2,2,0.012692,"len <= 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.1 + cc * 2.5 + cc12h * 5) : tier(""long_context"", p * 4 + c * 15 + cr * 0.2 + cc * 5 + cc12h * 10)"
+OpenAI-kisger,gpt-6.2-sol-healthcare,专用,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-6.3-astra,文本或多模态,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-6.3-astra-healthcare,专用,kisger,,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-audio,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 2.5 + c * 10 + ai * 32 + ao * 64)"
+OpenAI-kisger,gpt-audio-1.5,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 2.5 + c * 10 + ai * 32 + ao * 64)"
+OpenAI-kisger,gpt-audio-2025-08-28,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 2.5 + c * 10 + ai * 32 + ao * 64)"
+OpenAI-kisger,gpt-audio-mini,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 0.6 + c * 2.4 + ai * 10 + ao * 20)"
+OpenAI-kisger,gpt-audio-mini-2025-12-15,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 0.6 + c * 2.4 + ai * 10 + ao * 20)"
+OpenAI-kisger,gpt-image-2,图片,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=2.5 / completion_ratio=6
+OpenAI-kisger,gpt-image-2-2026-04-21,图片,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=2.5 / completion_ratio=6
+OpenAI-kisger,gpt-image-2.5-flare,图片,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)"
+OpenAI-kisger,gpt-image-2.5-flare-2026-09-08,图片,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-image-2.5-sunburst,图片,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)"
+OpenAI-kisger,gpt-image-2.5-sunburst-2026-09-08,图片,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-image-2.6-flare,图片,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-image-2.6-sunburst,图片,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-live-1,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-live-1.1,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-live-transcribe,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-realtime,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 4 + cr * 0.4 + c * 16 + ai * 32 + ai_cr * 0.4 + ao * 64 + img * 5 + img_cr * 0.5)"
+OpenAI-kisger,gpt-realtime-1.5,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 4 + cr * 0.4 + c * 16 + ai * 32 + ai_cr * 0.4 + ao * 64 + img * 5 + img_cr * 0.5)"
+OpenAI-kisger,gpt-realtime-2,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 4 + cr * 0.4 + c * 24 + ai * 32 + ai_cr * 0.4 + ao * 64 + img * 5 + img_cr * 0.5)"
+OpenAI-kisger,gpt-realtime-2.1,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 4 + cr * 0.4 + c * 24 + ai * 32 + ai_cr * 0.4 + ao * 64 + img * 5 + img_cr * 0.5)"
+OpenAI-kisger,gpt-realtime-2.1-mini,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 0.6 + cr * 0.06 + c * 2.4 + ai * 10 + ai_cr * 0.3 + ao * 20 + img * 0.8 + img_cr * 0.08)"
+OpenAI-kisger,gpt-realtime-2025-08-28,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 4 + cr * 0.4 + c * 16 + ai * 32 + ai_cr * 0.4 + ao * 64 + img * 5 + img_cr * 0.5)"
+OpenAI-kisger,gpt-realtime-mini,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 0.6 + c * 2.4 + cr * 0.06 + img * 0.8 + img_cr * 0.08 + ai * 10 + ai_cr * 0.3 + ao * 20)"
+OpenAI-kisger,gpt-realtime-mini-2025-12-15,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 0.6 + c * 2.4 + cr * 0.06 + img * 0.8 + img_cr * 0.08 + ai * 10 + ai_cr * 0.3 + ao * 20)"
+OpenAI-kisger,gpt-realtime-translate,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-realtime-whisper,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=2
+OpenAI-kisger,gpt-transcribe,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,"tier(""minute"", usd(audio_seconds / 60 * 0.0045))"
+OpenAI-kisger,omni-moderation-2024-09-26,向量或审核,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=0.1 / completion_ratio=1
+OpenAI-kisger,omni-moderation-latest,向量或审核,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=0.1 / completion_ratio=1
+OpenAI-kisger,text-embedding-3-large,向量或审核,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=0.065 / completion_ratio=0
+OpenAI-kisger,text-embedding-3-small,向量或审核,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=0.01 / completion_ratio=0
+OpenAI-kisger,text-embedding-ada-002,向量或审核,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=0.05 / completion_ratio=0
+OpenAI-kisger,tts-1,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=7.5 / completion_ratio=1
+OpenAI-kisger,tts-1-1106,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=7.5 / completion_ratio=1
+OpenAI-kisger,tts-1-hd,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=15 / completion_ratio=1
+OpenAI-kisger,tts-1-hd-1106,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=15 / completion_ratio=1
+OpenAI-kisger,whisper-1,语音或实时,kisger,,,其他计量口径，见原始规则,0,0,,model_ratio=15 / completion_ratio=1
+ollama,beam,文本或多模态,"common,default,hottoday-ollama,pi",0.125,0.4,按量,0,0,,"tier(""ollama_list"", p * 0.125 + c * 0.4 + cr * 0.015)"
+ollama,clef:27b,语音或实时,"common,default,hottoday-ollama,pi",,,其他计量口径，见原始规则,0,0,,model_ratio=37.5 / completion_ratio=1
+ollama,deepseek-v4-flash,文本或多模态,"common,default,hottoday-ollama,pi",0.12,0.21,倍率换算,0,0,,model_ratio=0.06 / completion_ratio=1.75
+ollama,deepseek-v4-pro,文本或多模态,"common,default,hottoday-ollama,pi",1.32,3.96,按量,0,0,,"tier(""standard_peak"", p * 1.32 + c * 3.96 + cr * 0.044)"
+ollama,ergo,文本或多模态,"common,default,hottoday-ollama,pi",1.1,3.3,按量,0,0,,"tier(""ollama_list"", p * 1.1 + c * 3.3 + cr * 0.033)"
+ollama,gemma4:31b,文本或多模态,"common,default,hottoday-ollama,pi",0.14,0.4,按量,0,0,,"tier(""cloud"", p * 0.14 + c * 0.4 + cr * 0.05)"
+ollama,glm-5.2,文本或多模态,"common,default,hottoday-ollama,pi",0.62,2.42,按量,0,0,,"tier(""standard"", p * 0.62 + c * 2.42 + cr * 0.14)"
+ollama,glm-5.3,文本或多模态,"common,default,hottoday-ollama,pi",0.0697,1.4,按量,0,0,,"tier(""standard"", p * 0.0697 + c * 1.4 + cr * 0.0689)"
+ollama,glm-5.3-flash,文本或多模态,"common,default,hottoday-ollama,pi",0.074,0.24,按量,1,0,0.000806,"tier(""standard"", p * 0.074 + c * 0.24 + cr * 0.02)"
+ollama,glm-5.4,文本或多模态,"common,default,hottoday-ollama,pi",1.4,4.4,按量,0,0,,"tier(""ollama_list"", p * 1.4 + c * 4.4 + cr * 0.26)"
+ollama,gpt-oss:120b,文本或多模态,"common,default,hottoday-ollama,pi",0.09,0.36,按量,0,0,,"tier(""standard"", p * 0.09 + c * 0.36)"
+ollama,gpt-oss:20b,文本或多模态,"common,default,hottoday-ollama,pi",0.03,0.13,按量,0,0,,"tier(""standard"", p * 0.03 + c * 0.13 + cr * 0.03)"
+ollama,hy4,文本或多模态,"common,default,hottoday-ollama,pi",0.834,2.501,按量,0,0,,"tier(""ollama_list"", p * 0.834 + c * 2.501 + cr * 0.042)"
+ollama,inkling-2-small,文本或多模态,"common,default,hottoday-ollama,pi",0.3,1,按量,0,0,,"tier(""ollama_list"", p * 0.3 + c * 1 + cr * 0.03)"
+ollama,kimi-k2.6,文本或多模态,"common,default,hottoday-ollama,pi",0.5,1.99,倍率换算,0,0,,model_ratio=0.25 / completion_ratio=3.98
+ollama,kimi-k2.7-code,文本或多模态,"common,default,hottoday-ollama,pi",0.63,3.5,按量,0,0,,"tier(""standard"", p * 0.63 + c * 3.5 + cr * 0.15)"
+ollama,kimi-k3,文本或多模态,"common,default,hottoday-ollama,pi",1.5,7.5,按量,2,0,0.076044,"tier(""standard"", p * 1.5 + c * 7.5 + cr * 0.15)"
+ollama,kimi-k3.1-pro,文本或多模态,"common,default,hottoday-ollama,pi",2,10,按量,0,0,,"tier(""ollama_list"", p * 2 + c * 10 + cr * 0.2)"
+ollama,mimo-v2.6-flash,文本或多模态,"common,default,hottoday-ollama,pi",0.14,0.28,按量,0,0,,"tier(""ollama_list"", p * 0.14 + c * 0.28 + cr * 0.0028)"
+ollama,mimo-v2.6-pro,文本或多模态,"common,default,hottoday-ollama,pi",0.435,0.87,按量,0,0,,"tier(""ollama_list"", p * 0.435 + c * 0.87 + cr * 0.0036)"
+ollama,minimax-m3,文本或多模态,"common,default,hottoday-ollama,pi",0.3,1.2,倍率换算,0,0,,model_ratio=0.15 / completion_ratio=4
+ollama,minimax-m3.1-flash,文本或多模态,"common,default,hottoday-ollama,pi",0.15,0.6,按量,0,0,,"tier(""ollama_list"", p * 0.15 + cr * 0.015 + c * 0.6)"
+ollama,mistral-large-4,文本或多模态,"common,default,hottoday-ollama,pi",0.7,2.1,按量,0,0,,"tier(""ollama_list"", p * 0.7 + cr * 0.07 + c * 2.1)"
+ollama,muse-spark-open,文本或多模态,"common,default,hottoday-ollama,pi",1.25,4.25,按量,0,0,,"tier(""ollama_list"", p * 1.25 + cr * 0.15 + c * 4.25)"
+ollama,nemotron-3-super,文本或多模态,"common,default,hottoday-ollama,pi",0.015,0.6,按量,0,0,,"tier(""cloud"", p * 0.015 + c * 0.6 + cr * 0.015)"
+ollama,nemotron-3-ultra,文本或多模态,"common,default,hottoday-ollama,pi",0.1,3,按量,0,0,,"tier(""cloud"", p * 0.1 + c * 3 + cr * 0.1)"
+ollama,ollama/deepseek-v4.1-flash,文本或多模态,"common,default,hottoday-ollama,pi",0.15,0.60,非高峰。高峰 0.30 / 1.20,2,2,0.002486,"weekday(""UTC"") >= 1 && weekday(""UTC"") <= 5 && hour(""UTC"") >= 12 && hour(""UTC"") < 18 ? tier(""peak"", p * 0.3 + c * 1.2 + cr * 0.006) : tier(""off_peak"", p * 0.15 + c * 0.6 + cr * 0.003)"
+aabao-gpt-discount,codex-auto-review,专用,"aabao,default",5,30,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 5 + c * 30 + cr * 0.5) : tier(""long_context"", p * 10 + c * 45 + cr * 1)"
+aabao-gpt-discount,gpt-4.1-mini,文本或多模态,"aabao,default",0.4,1.6,倍率换算,0,0,,model_ratio=0.2 / completion_ratio=4
+aabao-gpt-discount,gpt-4o-2024-05-13,文本或多模态,"aabao,default",5,15,倍率换算,0,0,,model_ratio=2.5 / completion_ratio=3
+aabao-gpt-discount,gpt-4o-2024-08-06,文本或多模态,"aabao,default",2.5,10,倍率换算,0,0,,model_ratio=1.25 / completion_ratio=4
+aabao-gpt-discount,gpt-4o-2024-11-20,文本或多模态,"aabao,default",2.5,10,倍率换算,0,0,,model_ratio=1.25 / completion_ratio=4
+aabao-gpt-discount,gpt-4o-mini,文本或多模态,"aabao,default",0.15,0.6,倍率换算,0,0,,model_ratio=0.075 / completion_ratio=4
+aabao-gpt-discount,gpt-5.6,文本或多模态,"aabao,default",5,30,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""Short context"", p * 5 + c * 30 + cr * 0.5 + cc * 6.25) : tier(""Long context"", p * 10 + c * 45 + cr * 1 + cc * 12.5)"
+aabao-gpt-discount,gpt-5.6-sol,文本或多模态,"aabao,default",5.5,33,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 5.5 + c * 33 + cr * 0.55 + cc * 6.875) : tier(""context_272000"", p * 11 + c * 49.5 + cr * 1.1 + cc * 13.75)"
+aabao-gpt-discount,gpt-5.6-terra,文本或多模态,"aabao,default",2,12,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 12 + cr * 0.2 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 18 + cr * 0.4 + cc * 5)"
+aabao-gpt-discount,gpt-6-astra,文本或多模态,"aabao,default",10,50,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 10 + c * 50 + cr * 1 + cc * 12.5) : tier(""long_context"", p * 20 + c * 75 + cr * 2 + cc * 25)"
+aabao-gpt-discount,gpt-6-sol,文本或多模态,"aabao,default",2,10,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.2 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 15 + cr * 0.4 + cc * 5)"
+aabao-gpt-discount,gpt-6.1-sol,文本或多模态,"aabao,default",2,10,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.1 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 15 + cr * 0.2 + cc * 5)"
+aabao-gpt-discount,gpt-6.1-terra,文本或多模态,"aabao,default",1,5,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 1 + c * 5 + cr * 0.05 + cc * 1.25 + cc12h * 2.5) : tier(""long_context"", p * 2 + c * 7.5 + cr * 0.1 + cc * 2.5 + cc12h * 5)"
+aabao-gpt-discount,gpt-6.2-astra,文本或多模态,"aabao,default",8,40,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 8 + c * 40 + cr * 0.4 + cc * 10 + cc12h * 20) : tier(""long_context"", p * 16 + c * 60 + cr * 0.8 + cc * 20 + cc12h * 40)"
+aabao-gpt-discount,gpt-6.2-sol,文本或多模态,"aabao,default",2,10,第一档，长上下文见规则,2,2,0.024544,"len <= 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.1 + cc * 2.5 + cc12h * 5) : tier(""long_context"", p * 4 + c * 15 + cr * 0.2 + cc * 5 + cc12h * 10)"
+aabao-gpt-discount,gpt-6.3-astra,文本或多模态,"aabao,default",,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=2
+帅,claude-fable-5,文本或多模态,"azure,codex,default,gemini",10,50,倍率换算,0,0,,model_ratio=5 / completion_ratio=5
+帅,claude-fable-5-1,文本或多模态,"azure,codex,default,gemini",10,50,按量,0,0,,"tier(""standard"", p * 10 + c * 50 + cr * 0.25 + cc * 12.5 + cc1h * 20)"
+帅,claude-fable-5-2,文本或多模态,"azure,codex,default,gemini",8,40,按量,0,0,,"tier(""standard"", p * 8 + c * 40 + cr * 0.2 + cc * 10 + cc1h * 16)"
+帅,claude-haiku-4-5,文本或多模态,"azure,codex,default,gemini",1,5,倍率换算,0,0,,model_ratio=0.5 / completion_ratio=5
+帅,claude-haiku-4-5-20251001,文本或多模态,"azure,codex,default,gemini",0.14,0.7,倍率换算,0,0,,model_ratio=0.07 / completion_ratio=5
+帅,claude-haiku-5-5,文本或多模态,"azure,codex,default,gemini",0.1,0.5,第一档，长上下文见规则,0,0,,"len < 100000 ? tier(""standard"", p * 0.1 + c * 0.5 + cr * 0.01 + cc * 0.125 + cc1h * 0.2) : tier(""context_100000"", p * 0.5 + c * 2.5 + cr * 0.05 + cc * 0.625 + cc1h * 1)"
+帅,claude-opus-4-5,文本或多模态,"azure,codex,default,gemini",5,25,倍率换算,0,0,,model_ratio=2.5 / completion_ratio=5
+帅,claude-opus-4-5-20251101,文本或多模态,"azure,codex,default,gemini",0.71,3.55,倍率换算,0,0,,model_ratio=0.355 / completion_ratio=5
+帅,claude-opus-4-6,文本或多模态,"azure,codex,default,gemini",5,25,倍率换算,0,0,,model_ratio=2.5 / completion_ratio=5
+帅,claude-opus-4-7,文本或多模态,"azure,codex,default,gemini",5,25,倍率换算,0,0,,model_ratio=2.5 / completion_ratio=5
+帅,claude-opus-4-8,文本或多模态,"azure,codex,default,gemini",5,25,倍率换算,0,0,,model_ratio=2.5 / completion_ratio=5
+帅,claude-opus-5,文本或多模态,"azure,codex,default,gemini",5,25,按量,0,0,,"tier(""standard"", p * 5 + c * 25 + cr * 0.5 + cc * 6.25 + cc1h * 10)"
+帅,claude-opus-5-5,文本或多模态,"azure,codex,default,gemini",4,20,按量,0,0,,"tier(""standard"", p * 4 + c * 20 + cr * 0.2 + cc * 5 + cc1h * 8)"
+帅,claude-sonnet-4-5,文本或多模态,"azure,codex,default,gemini",3,15,倍率换算,0,0,,model_ratio=1.5 / completion_ratio=5
+帅,claude-sonnet-4-5-20250929,文本或多模态,"azure,codex,default,gemini",0.43,2.15,倍率换算,0,0,,model_ratio=0.215 / completion_ratio=5
+帅,claude-sonnet-4-6,文本或多模态,"azure,codex,default,gemini",3,15,倍率换算,0,0,,model_ratio=1.5 / completion_ratio=5
+帅,claude-sonnet-5,文本或多模态,"azure,codex,default,gemini",2,10,按量,0,0,,"tier(""standard"", p * 2 + c * 10 + cr * 0.2 + cc * 2.5 + cc1h * 4)"
+帅,claude-sonnet-5-5,文本或多模态,"azure,codex,default,gemini",2,10,按量,2,2,0.0239,"tier(""standard"", p * 2 + c * 10 + cr * 0.1 + cc * 2.5 + cc1h * 4)"
+帅,codex-auto-review,专用,"azure,codex,default,gemini",5,30,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 5 + c * 30 + cr * 0.5) : tier(""long_context"", p * 10 + c * 45 + cr * 1)"
+帅,gpt-5.5,文本或多模态,"azure,codex,default,gemini",5,30,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 5 + c * 30 + cr * 0.5) : tier(""long_context"", p * 10 + c * 45 + cr * 1)"
+帅,gpt-5.6-luna,文本或多模态,"azure,codex,default,gemini",0.2,1.2,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 0.2 + c * 1.2 + cr * 0.02 + cc * 0.25) : tier(""context_272000"", p * 0.4 + c * 1.8 + cr * 0.04 + cc * 0.5)"
+帅,gpt-5.6-sol,文本或多模态,"azure,codex,default,gemini",5.5,33,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 5.5 + c * 33 + cr * 0.55 + cc * 6.875) : tier(""context_272000"", p * 11 + c * 49.5 + cr * 1.1 + cc * 13.75)"
+帅,gpt-5.6-terra,文本或多模态,"azure,codex,default,gemini",2,12,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 12 + cr * 0.2 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 18 + cr * 0.4 + cc * 5)"
+帅,gpt-6-astra,文本或多模态,"azure,codex,default,gemini",10,50,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 10 + c * 50 + cr * 1 + cc * 12.5) : tier(""long_context"", p * 20 + c * 75 + cr * 2 + cc * 25)"
+帅,gpt-6-luna,文本或多模态,"azure,codex,default,gemini",0.1,0.5,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 0.1 + c * 0.5 + cr * 0.01 + cc * 0.125) : tier(""context_272000"", p * 0.2 + c * 0.75 + cr * 0.02 + cc * 0.25)"
+帅,gpt-6-sol,文本或多模态,"azure,codex,default,gemini",2,10,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.2 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 15 + cr * 0.4 + cc * 5)"
+帅,gpt-6.1-sol,文本或多模态,"azure,codex,default,gemini",2,10,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.1 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 15 + cr * 0.2 + cc * 5)"
+帅,gpt-6.1-terra,文本或多模态,"azure,codex,default,gemini",1,5,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 1 + c * 5 + cr * 0.05 + cc * 1.25 + cc12h * 2.5) : tier(""long_context"", p * 2 + c * 7.5 + cr * 0.1 + cc * 2.5 + cc12h * 5)"
+帅,gpt-6.2-astra,文本或多模态,"azure,codex,default,gemini",8,40,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 8 + c * 40 + cr * 0.4 + cc * 10 + cc12h * 20) : tier(""long_context"", p * 16 + c * 60 + cr * 0.8 + cc * 20 + cc12h * 40)"
+帅,gpt-6.2-sol,文本或多模态,"azure,codex,default,gemini",2,10,第一档，长上下文见规则,2,2,0.018794,"len <= 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.1 + cc * 2.5 + cc12h * 5) : tier(""long_context"", p * 4 + c * 15 + cr * 0.2 + cc * 5 + cc12h * 10)"
+多元,gpt-5.6-luna,文本或多模态,"codex,common,default,grok,images",0.2,1.2,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 0.2 + c * 1.2 + cr * 0.02 + cc * 0.25) : tier(""context_272000"", p * 0.4 + c * 1.8 + cr * 0.04 + cc * 0.5)"
+多元,gpt-5.6-sol,文本或多模态,"codex,common,default,grok,images",5.5,33,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 5.5 + c * 33 + cr * 0.55 + cc * 6.875) : tier(""context_272000"", p * 11 + c * 49.5 + cr * 1.1 + cc * 13.75)"
+多元,gpt-5.6-terra,文本或多模态,"codex,common,default,grok,images",2,12,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 12 + cr * 0.2 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 18 + cr * 0.4 + cc * 5)"
+多元,gpt-6-astra,文本或多模态,"codex,common,default,grok,images",10,50,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 10 + c * 50 + cr * 1 + cc * 12.5) : tier(""long_context"", p * 20 + c * 75 + cr * 2 + cc * 25)"
+多元,gpt-6-luna,文本或多模态,"codex,common,default,grok,images",0.1,0.5,第一档，长上下文见规则,1,0,,"len < 272000 ? tier(""standard"", p * 0.1 + c * 0.5 + cr * 0.01 + cc * 0.125) : tier(""context_272000"", p * 0.2 + c * 0.75 + cr * 0.02 + cc * 0.25)"
+多元,gpt-6-sol,文本或多模态,"codex,common,default,grok,images",2,10,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.2 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 15 + cr * 0.4 + cc * 5)"
+多元,gpt-6.1-sol,文本或多模态,"codex,common,default,grok,images",2,10,第一档，长上下文见规则,0,0,,"len < 272000 ? tier(""standard"", p * 2 + c * 10 + cr * 0.1 + cc * 2.5) : tier(""context_272000"", p * 4 + c * 15 + cr * 0.2 + cc * 5)"
+多元,gpt-6.1-terra,文本或多模态,"codex,common,default,grok,images",1,5,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 1 + c * 5 + cr * 0.05 + cc * 1.25 + cc12h * 2.5) : tier(""long_context"", p * 2 + c * 7.5 + cr * 0.1 + cc * 2.5 + cc12h * 5)"
+多元,gpt-image-2,图片,"codex,common,default,grok,images",,,其他计量口径，见原始规则,0,0,,model_ratio=2.5 / completion_ratio=6
+多元,gpt-image-2-all,图片,"codex,common,default,grok,images",,,其他计量口径，见原始规则,0,0,,"tier(""upstream"", fixed(0.007374631268)) * image_count"
+多元,gpt-image-2.5-flare,图片,"codex,common,default,grok,images",,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)"
+多元,gpt-image-2.5-sunburst,图片,"codex,common,default,grok,images",,,其他计量口径，见原始规则,0,0,,"tier(""standard"", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)"
+多元,midjourney,图片,"codex,common,default,grok,images",,,其他计量口径，见原始规则,0,0,,"tier(""upstream"", fixed(0.036873156342))"
+jiji,codex-auto-review,专用,"azure,codex,default",5,30,第一档，长上下文见规则,0,0,,"len <= 272000 ? tier(""standard"", p * 5 + c * 30 + cr * 0.5) : tier(""long_context"", p * 10 + c * 45 + cr * 1)"
+jiji,gpt-5.6-luna,文本或多模态,"azure,codex,default",0.2,1.2,第一档，长上下文见规则,1,0,,"len < 272000 ? tier(""standard"", p * 0.2 + c * 1.2 + cr * 0.02 + cc * 0.25) : tier(""context_272000"", p * 0.4 + c * 1.8 + cr * 0.04 + cc * 0.5)"
+jiji,gpt-6-luna,文本或多模态,"azure,codex,default",0.1,0.5,第一档，长上下文见规则,1,0,,"len < 272000 ? tier(""standard"", p * 0.1 + c * 0.5 + cr * 0.01 + cc * 0.125) : tier(""context_272000"", p * 0.2 + c * 0.75 + cr * 0.02 + cc * 0.25)"
+月之暗面,kimi-k2.6,文本或多模态,"default,moon",0.5,1.99,倍率换算,1,1,0.001084,model_ratio=0.25 / completion_ratio=3.98
+月之暗面,kimi-k2.7-code,文本或多模态,"default,moon",0.63,3.5,按量,0,0,,"tier(""standard"", p * 0.63 + c * 3.5 + cr * 0.15)"
+月之暗面,kimi-k2.7-code-highspeed,文本或多模态,"default,moon",1.91740413,7.96460177,按量,0,0,,"tier(""standard"", p * 1.917404129794 + c * 7.964601769912 + cr * 0.383480825959)"
+月之暗面,kimi-k3,文本或多模态,"default,moon",1.5,7.5,按量,2,2,0.008856,"tier(""standard"", p * 1.5 + c * 7.5 + cr * 0.15)"
+月之暗面,kimi-k3.1-pro,文本或多模态,"default,moon",2,10,按量,1,1,0.005496,"tier(""ollama_list"", p * 2 + c * 10 + cr * 0.2)"
+月之暗面,kimi-k3.1-pro-highspeed,文本或多模态,"default,moon",,,显示默认倍率，待单独核价,0,0,,model_ratio=37.5 / completion_ratio=1

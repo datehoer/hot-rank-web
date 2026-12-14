@@ -1,0 +1,76 @@
+# Optional overlay for the existing host-network deployment. Build hottoday-spider first.
+x-collector: &collector
+  image: hottoday:content-v1
+  pull_policy: never
+  network_mode: host
+  working_dir: /app
+  env_file:
+    - ../hotToday/.env
+  volumes:
+    - ../hotToday:/app
+  environment:
+    HOT_LOG_DIR: /app/logs
+  restart: unless-stopped
+
+services:
+  hottoday-migrate:
+    <<: *collector
+    command: ["python", "-m", "collector.db"]
+    restart: "no"
+
+  hottoday-data:
+    <<: *collector
+    depends_on:
+      hottoday-migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "uvicorn", "api.main:app", "--host", "127.0.0.1", "--port", "7547"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request as u;
+          q=u.Request('http://127.0.0.1:7547/internal/v1/sources/deepmind',
+          headers={'Authorization': 'Bearer '+os.environ['HOTDAY_READ_TOKEN']});
+          u.build_opener(u.ProxyHandler({})).open(q,timeout=4).close()
+      interval: 30s
+      timeout: 6s
+      start_period: 15s
+      retries: 3
+
+  hottoday-worker:
+    <<: *collector
+    env_file:
+      - ../hotToday/.env
+      - path: ./.env.scraper.local
+        required: false
+    depends_on:
+      hottoday-migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "collector.worker", "--workers", "4"]
+    stop_grace_period: 5m
+
+  hottoday-scheduler:
+    <<: *collector
+    depends_on:
+      - hottoday-worker
+    command: ["python", "-m", "collector.scheduler"]
+
+  hottoday-spider:
+    image: hottoday:content-v1
+    depends_on:
+      - hottoday-worker
+    environment:
+      HOTDAY_QUEUE_BOARDS: "1"
+
+  hotrank-api:
+    depends_on:
+      hottoday-data:
+        condition: service_healthy
+      hottoday-worker:
+        condition: service_started
+    env_file:
+      - ./.env.hotday.local
+    environment:
+      HOTDAY_API_URL: http://127.0.0.1:7547

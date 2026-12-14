@@ -1,0 +1,130 @@
+@page { size: A4; margin: 0 }
+:root {
+  --ink: #121e33; --red: #ac3825; --blue: #194b76; --paper: #fffcf2;
+  --serif: "Iowan Old Style", "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", serif;
+  --sans: "Helvetica Neue", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --italic: "Baskerville", "Times New Roman", serif;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; print-color-adjust: exact; -webkit-print-color-adjust: exact }
+html { font-family: var(--serif); color: var(--ink); line-break: strict; overflow-wrap: anywhere }
+a { color: inherit; text-decoration: none }
+section {
+  position: relative; display: flex; flex-direction: column; width: 210mm; height: 297mm;
+  padding: 84px 13.5mm 81px; background: var(--paper); break-after: page; break-inside: avoid;
+}
+section > *, .col > * { flex-shrink: 0 }
+.band, .top, .foot, .label, .toc-title {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+.band { font: 650 15px/1.25 var(--sans); border-bottom: 2px solid; padding: 0 2px 11px; letter-spacing: .07em }
+#cover { background: #ffebc6; padding: 33px 40px 38px }
+.mast {
+  text-align: center; font: 900 165px/1.08 Georgia, "Times New Roman", serif;
+  letter-spacing: -.076em; white-space: nowrap; margin-left: -9px;
+}
+.mast em { color: #ba311d; font-size: .48em; vertical-align: 18%; margin-left: 15px; letter-spacing: -.055em }
+#cover img { flex: 1; min-height: 0; width: 100%; object-fit: contain; margin: 7px auto 18px }
+.mark {
+  flex: 1; display: flex; flex-direction: column; justify-content: center;
+  border-top: 2px solid; margin: 24px 0 0;
+}
+.mark i { font: italic 32px/1.15 var(--italic); text-align: center }
+.mark b {
+  display: block; color: var(--red); font: 500 315px/1 var(--italic);
+  letter-spacing: -.075em; text-align: center; white-space: nowrap; padding-right: .08em;
+}
+.feature { border-top: 2px solid; padding-top: 17px }
+.eyebrow { font: 650 16px/1.4 var(--sans); letter-spacing: .07em; color: var(--red); margin-bottom: 10px }
+.headline { display: block; font: 900 72px/1.17 var(--serif); letter-spacing: -.04em; text-wrap: balance }
+.illustrated .headline { font-size: 49px }
+.cover-deck { font: 540 21px/1.55 var(--serif); margin-top: 16px }
+
+.top, .foot { position: absolute; left: 13.5mm; right: 13.5mm; font: 570 13.8px/1.2 var(--sans); letter-spacing: .06em }
+.top { top: 36px; padding-bottom: 10px; border-bottom: 1.8px solid }
+.top i { font: italic 16.5px/1 var(--italic); letter-spacing: 0; white-space: nowrap }
+.foot { bottom: 30px; padding-top: 10px; border-top: 1px solid }
+section:nth-child(even) .foot { flex-direction: row-reverse }
+.foot .folio { color: var(--red); font: italic 19px/1 var(--italic) }
+.foot .logo { font: 800 21px/.98 Georgia, serif; letter-spacing: -.06em }
+.foot .label { position: absolute; left: 50%; transform: translateX(-50%); font-size: 12.7px; letter-spacing: .08em }
+
+.grid {
+  position: relative; display: grid; grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(0,1fr); column-gap: 29px; flex: 1; min-height: 0;
+}
+.grid::before { content: ""; position: absolute; top: 0; bottom: 0; width: 1px; left: 50%; background: #c9c7b9 }
+.col { min-width: 0; min-height: 0; display: flex; flex-direction: column }
+.col p {
+  font: 500 17.53px/1.747 var(--serif); text-align: justify; text-justify: inter-ideograph;
+  letter-spacing: .002em; margin-bottom: 7.5px;
+}
+.col p + p:not(.continued) { text-indent: 1.72em }
+.col img { width: 100%; max-height: 310px; object-fit: contain; margin-bottom: 17px }
+header { border-top: 2.5px solid; padding-top: 10px; margin: 19px 0 15px }
+header:first-child { border: none; margin-top: 0; padding-top: 0 }
+header .label { color: var(--red); font: 620 13.3px/1.36 var(--sans); letter-spacing: .05em; margin-bottom: 8px }
+header .label i { font: italic 22px/1 var(--italic) }
+h2 { font: 850 30px/1.22 var(--serif); letter-spacing: -.046em; text-wrap: balance }
+.mini h2 { font-size: 26px }
+.deck { font: 580 16.2px/1.58 var(--serif); text-align: justify; margin-top: 11px; padding-bottom: 13px; border-bottom: 1px solid #aba899 }
+.lead { margin-bottom: 22px }
+.lead .label { font-size: 14.6px; margin-bottom: 13px }
+.lead h2 { font-size: 44px; line-height: 1.19 }
+.lead .deck { font-size: 19px; padding-bottom: 17px; line-height: 1.55 }
+.sources { font: 500 11.8px/1.65 var(--sans); color: #3d5369; letter-spacing: .015em; margin: 4px 0 9px }
+.sources a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #9eabba }
+
+.chart { margin: 9px 0 17px; border-top: 2px solid var(--blue); border-bottom: 1px solid #a9afae;
+  padding: 10px 0 11px; font: 500 13.6px/1.45 var(--sans); font-variant-numeric: tabular-nums }
+.chart:first-child { margin-top: 0 }
+.chart figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 7px }
+.chart figcaption b { font: 760 18px/1.35 var(--serif); color: var(--ink); text-wrap: balance }
+.chart figcaption small, .chart-note { color: #4a5763; font: 460 12.5px/1.52 var(--sans) }
+.chart figcaption small { flex-shrink: 0; max-width: 42%; text-align: right }
+.chart-rows { display: grid; grid-template-columns: 1fr max-content; column-gap: 10px }
+.bar .chart-rows { grid-template-columns: minmax(0, 1fr) minmax(90px, 1.3fr) max-content }
+.chart-row { display: grid; grid-column: 1/-1; grid-template-columns: subgrid; align-items: center; padding: 5px 0 }
+.chart-row span { text-wrap: balance }
+.table .chart-row { border-top: 1px solid #d1cec2 }
+.chart-row strong { font-weight: 650; text-align: right; white-space: nowrap }
+.plot { position: relative; align-self: stretch }
+.plot::before { content: ""; position: absolute; top: -5px; bottom: -5px; left: var(--zero);
+  border-left: 1px solid #716e65; z-index: 1 }
+.plot i { position: absolute; top: calc(50% - 5px); height: 10px; background: #1b629f; border-radius: 0 4px 4px 0 }
+.negative .plot i { background: var(--red); border-radius: 4px 0 0 4px }
+.chart-note { margin-top: 8px }
+.chart-rows:has(.matrix) { grid-template-columns: 1fr 1fr 1fr }
+.matrix.columns { font-size: 12.5px; color: #4a5763 }
+.line .chart-rows { display: block }
+.line svg { width: 100%; display: block }
+.line svg polyline { stroke: #1b629f; stroke-linejoin: round; stroke-width: 2; fill: none }
+.line svg circle { fill: #1b629f; stroke: var(--paper); stroke-width: 2 }
+.line svg .guide-line { stroke: #d1cec2 }
+.line svg .zero-line { stroke: #716e65 }
+.line .year-row { display: flex; font-size: 12.6px; color: #4a5763 }
+.line .year-row > * { flex: 1; text-align: center }
+.line .year-row strong { color: var(--ink); font-size: 13.6px }
+
+.toc-title { align-items: baseline; border-bottom: 2.2px solid; padding: 8px 0 15px; margin-bottom: 4px }
+.toc-title h2 { font-size: 53px; line-height: 1.12 }
+.toc-title i { font: italic 32px/1 var(--italic); color: var(--red) }
+.toc-list { flex: 1; min-height: 0 }
+.toc-row {
+  display: grid; align-items: baseline; grid-template-columns: 42px 1fr 100px 44px;
+  gap: 6px; padding: calc(8px + var(--toc-extra, 0px) / 2) 0; border-bottom: 1px solid #bdb7a8;
+}
+.toc-row i { font: italic 23px/1.18 var(--italic); color: var(--red) }
+.toc-row small { font: 500 13.5px/1.6 var(--sans); color: #4b5768; text-align: right }
+.toc-row b { font: 720 20px/1.48 var(--serif); letter-spacing: -.034em; text-wrap: balance }
+.toc-row strong { font: italic 23px/1 var(--italic); text-align: right }
+.guide { font: 460 14px/1.63 var(--sans); color: #4a5763; margin-top: 16px }
+
+#back { break-after: auto; background: var(--ink); color: #fce5bc; padding: 46px 54px 48px }
+#back img { width: 500px; height: 500px; margin: auto; object-fit: cover; clip-path: circle(48% at 50% 50%) }
+#back .farewell { margin: auto 0 22px; font: 600 31px/1.6 var(--serif); text-align: center; letter-spacing: .2em }
+#back .mast { font-size: 166px; margin: 0 0 22px -18px }
+#back .band:last-child { border: none; border-top: 2px solid; padding-top: 17px }
+#back .back-mark {
+  margin: auto; color: #ef7659; text-align: center; font: italic 285px/1.2 var(--italic);
+  letter-spacing: -.09em; padding-right: .09em;
+}

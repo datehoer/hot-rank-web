@@ -1,0 +1,37 @@
+﻿顺序,建议来源键,来源,内容方向,入口,缺口或已有问题,优先保留的字段,接入与验收注意事项
+先修,deepmind,Google DeepMind,AI 研究,https://deepmind.google/blog/rss.xml,索引已接，两次快照均有10次详情失败,保留每次失败阶段、最终主机、状态或异常类型，按文章与专题页分开,先回放失败样本，找出网络、跳转或正文模板问题
+先修,anthropic,Anthropic News,AI 发布,https://www.anthropic.com/news,两次各缺标题或正文6条、缺日期1条,区分公告、长文、短讯、产品页和无正文的跳转入口,分别记录标题缺失、正文缺失、日期缺失
+先修,federalreserve,美联储,美国经济,https://www.federalreserve.gov/feeds/press_all.xml,两次各缺标题或正文6条,保留决定原文、实施日期、附件地址和文件类型,区分货币政策、执法和银行行政事项
+先修,indianexpress,The Indian Express,南亚本地科技与商业,https://indianexpress.com/section/technology/feed/,科技和商业两个入口均未取得索引,分别测试技术栏目和商业栏目，记录响应状态和内容类型,先核对 https://indianexpress.com/section/business/feed/ ，索引失败不等于缺正文
+第一批,anthropic_engineering,Anthropic Engineering,AI 工程实践,https://www.anthropic.com/engineering,官网现有入口以新闻为主，缺工程实践,任务、工程限制、实验配置、模型版本、原始图表,单独目录和详情模板，同站合并来源
+第一批,deepseek_updates,DeepSeek,中国模型,https://api-docs.deepseek.com/updates/,版本更新和计费变化,变更日期、模型名、新旧版本、能力变化、定价链接,变更日志按单条事件增量，不能把整页当一篇新闻
+第一批,qwen,Qwen,中国开源模型,https://qwen.ai/news,补官方发布与可下载模型信息,模型精确 ID、权重、许可、上下文、评测和模型卡,动态页先验可读性，可配合 https://huggingface.co/Qwen 发布记录
+第一批,metr,METR,模型能力评测,https://metr.org/time-horizons/,给厂商宣称找外部参照,模型版本、成功阈值、任务范围、置信区间、数据版本,同页更新保留版本，先对照方法说明
+第一批,mlperf,MLCommons MLPerf,推理与硬件基准,https://mlcommons.org/benchmarks/inference-datacenter/,补可比较的硬件测试,轮次、场景、精度档、系统、芯片数、吞吐、延迟、功耗,同轮同场景才横比，记录提交方，标明非独立复测
+第一批,tsmc_ir,台积电投资者关系,芯片产业,https://investor.tsmc.com/english/monthly-revenue,补芯片供给与业绩原始数据,月份、币种、金额单位、营收、同比、环比、累计、发布时间,表头和原始单位必须与数值同行，按月份更新
+第一批,sec_edgar,SEC EDGAR,公司财务与重大事项,https://www.sec.gov/search-filings/edgar-application-programming-interfaces,补公司公告原件，避免只读报道,CIK、表单、文件编号、提交时间、报告期、单位和原始附件链接,先跟踪少量科技公司，使用官方公开接口并遵守访问说明
+第一批,bls,美国劳工统计局,通胀与就业,https://www.bls.gov/feed/,补 CPI 和就业报告,发布时刻、数据所属月、季调、同比环比、修订前值和统计表,按发布事件分开，RSS 指向发布页和附表
+第一批,ars_ai,Ars Technica AI,独立科技报道,https://arstechnica.com/ai/,补记者采访、实测和争议,作者、实测方法、引用对象、原件链接、公开正文,区分编辑部报道、转载和不可读内容
+第二批,anthropic_research,Anthropic Research,研究与评测说明,https://www.anthropic.com/research,补非公告类研究,方法、样本、限制、报告链接,同站新闻、论文与工程页识别同源
+第二批,google_research,Google Research,研究工程,https://research.google/blog/,补工程论文和实际应用,作者、论文、实现、测试集、测量条件,与 DeepMind、论文按 DOI 或版本去重
+第二批,mistral,Mistral AI,欧洲模型,https://mistral.ai/news/,补欧洲模型、产品与部署,版本、可用地区、开放范围、原文和产品链接,直发与合作公告分开
+第二批,meta_ai,Meta AI,开源与研究,https://ai.meta.com/blog/,补开源模型及技术细节,版本、许可证、研究报告、模型卡,检查发布日期和正文可读性
+第二批,artificial_analysis,Artificial Analysis,模型价格与速度,https://artificialanalysis.ai/data-api,按条件补模型横测数据,完整模型标识、服务商、输入输出价格、吞吐、延迟、基准版本,先核对接口权限及费用，未开通时仅作线索
+第二批,nvidia_news,NVIDIA Newsroom,芯片发布,https://nvidianews.nvidia.com/news,补公司正式声明,产品、交付预期、实际供货状态、资料链接,与财报及基准相互核对，区分宣传和实测
+第二批,tomshardware,Tom’s Hardware,芯片制造与硬件,https://www.tomshardware.com/tech-industry/manufacturing/semiconductors,补工艺与供应链跟踪,作者、原始引用、测试或消息来源、置信条件,传言与实际量产分开
+第二批,bea,美国经济分析局,GDP 与消费,https://www.bea.gov/news/current-releases,补 GDP、PCE、个人收支,参考期、年化、实际或名义、初值与修订值,不要把 PCE 和 CPI 合并
+第二批,hkexnews,香港交易所披露易,中资科技公司披露,https://www.hkexnews.hk/,补港股公告与财报,证券代码、公告类别、语言、发布时间、PDF 页码和单位,中英双语同一公告只记一份证据
+第二批,meti,日本经济产业省,日本产业政策,https://www.meti.go.jp/english/press/,补日本芯片和产业政策,措施对象、预算、决策阶段、实施日、附件,官方英文稿与原日文按政策编号关联
+第二批,rbi,印度储备银行,印度支付、欺诈、银行,https://www.rbi.org.in/Scripts/AnnualReportPublications.aspx,为印度银行报道找年报原表,财年、金额、件数、报告口径、表号,结合 https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx
+第二批,cna,CNA,东南亚商业报道,https://www.channelnewsasia.com/rss,补地区性英文采访与线索,亚洲和商业标题、日期、原文链接,官方 RSS 标明个人非商业用途，先确认适用条件，未确认不作正文复用
+第二批,mas,新加坡金融管理局,东南亚金融与监管,https://www.mas.gov.sg/news,补支付、金融科技和监管决定,公告类别、发布日期、目标机构、执行时间,咨询文件与已生效法规分开
+第二批,bcb,巴西央行,拉美经济,https://www.bcb.gov.br/en/monetarypolicy/copomstatements,补拉美本地政策及利率,会议编号、利率、变动基点、日期,公告、纪要和译文关联，不重复入刊
+按题补,uk_cma,英国竞争与市场管理局,并购与反垄断,https://www.gov.uk/cma-cases,宽带收购案需原始裁决,案件号、当事方、审查阶段、决定和附件,按案件跟进，区分初审、终裁和上诉
+按题补,uk_nao,英国国家审计署,公共支出,https://www.nao.org.uk/reports/,补公共项目预算和实际支出,报告日期、费用口径、表号、附件,按项目检索，未找到直接对应报告时不引用
+按题补,esa,欧洲航天局,航天工程,https://www.esa.int/Newsroom,补欧洲航天预算、项目和发射节点,计划、决议、实际拨款和时间表,与当地独立报道配对
+按题补,science_news,Science 新闻,有趣的科学故事,https://www.science.org/news,补科研进展和人物特写,作者、论文、DOI、研究对象、样本与限制,只有摘要或付费引导时保留线索
+按题补,nature_news,Nature News,有趣的科学故事,https://www.nature.com/nature/articles?type=news,补原始论文及现场采访,作者、论文链接、研究阶段、样本,与 Science 优先试一家，付费摘要不作全文
+再排查,stats_cn,国家统计局,中国经济,https://www.stats.gov.cn/sj/zxfb/,两次各有2次详情失败,发布日期、统计期间、表注和单位,区分旧文和读取失败
+再排查,worldbank,世界银行数据博客,全球发展与经济,https://blogs.worldbank.org/en/opendata,两次各缺标题或正文3条,保留数据集链接和方法说明,区分可视化页面和正文
+再排查,unnews,联合国新闻,全球综合新闻,https://news.un.org/feed/subscribe/en/news/all/rss.xml,本次索引失败,确认索引可达性、内容类型、重定向,先找索引阶段错误
+再排查,dawn,Dawn 商业,巴基斯坦商业,https://www.dawn.com/feeds/business,本次索引失败,保留作者、日期和供稿方,索引不通时不要将摘要冒充正文

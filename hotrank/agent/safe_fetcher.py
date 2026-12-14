@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import re
 import socket
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -9,6 +10,8 @@ from aiohttp.abc import AbstractResolver
 from aiohttp.connector import Connection
 
 from hotrank.analytics import track_event
+from hotrank.detail_sources import ARTICLE_SITES
+from hotrank.press_sources import PRESS
 
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -20,6 +23,7 @@ ALLOWED_CONTENT_TYPES = {
     "text/plain",
 }
 ALLOWED_SOURCE_HOSTS = {
+    **{key: {site.host} for key, site in ARTICLE_SITES.items()},
     "36kr": {"36kr.com", "www.36kr.com", "m.36kr.com"},
     "ithome": {"ithome.com", "www.ithome.com", "m.ithome.com"},
     "pengpai": {"thepaper.cn", "www.thepaper.cn", "m.thepaper.cn"},
@@ -97,6 +101,10 @@ def validate_source_url(url: object, platform: str) -> ValidatedURL:
                 "Source URL host is not allowed.",
                 platform,
             )
+
+        site = ARTICLE_SITES.get(platform)
+        if site and (scheme != "https" or not site.accepts_path(parsed.path)):
+            raise _reject("article_route", "Expected an HTTPS news article.", platform)
 
         default_port = 80 if scheme == "http" else 443
         port = parsed.port or default_port
@@ -251,7 +259,7 @@ def validate_content_type(content_type: str) -> str:
 
 
 async def _request_once(
-    target: ValidatedURL,
+    target: ValidatedURL, *, feed: bool = False,
 ) -> tuple[int, dict[str, str], str | None, bytes]:
     addresses = await resolve_public_addresses(target.hostname, target.port)
     connector = PinnedConnector(target.hostname, addresses)
@@ -279,7 +287,10 @@ async def _request_once(
                     return response.status, headers, location, b""
                 if response.status < 200 or response.status >= 300:
                     raise SafeFetchError("Source returned an unsuccessful status.")
-                validate_content_type(response.content_type)
+                if not feed or response.content_type not in {
+                    "application/xml", "text/xml", "application/rss+xml", "application/atom+xml",
+                }:
+                    validate_content_type(response.content_type)
 
                 content_length = response.content_length
                 if content_length is not None and content_length > MAX_RESPONSE_BYTES:
@@ -324,3 +335,18 @@ async def safe_fetch_text(url: object, platform: str) -> str:
         )
 
     raise SafeFetchError("Source redirect limit exceeded.")
+
+
+async def fetch_press_index(platform: str, release: str = "") -> str:
+    """Only fixed publisher indexes and UK release references. Never follow redirects."""
+    source = PRESS[platform]
+    if release and (
+        platform != "ons" or not re.fullmatch(r"/releases/[a-z0-9]+", release)
+    ):
+        raise SafeFetchError("Unexpected statistical release path.")
+    url = f"https://{source.host}{release or source.index}"
+    target = ValidatedURL(url, source.host, 443)
+    status, _, _, raw = await _request_once(target, feed=source.rss)
+    if status != 200:
+        raise SafeFetchError("Index must return a direct successful response.")
+    return raw.decode("utf-8", errors="replace")
