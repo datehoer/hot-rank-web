@@ -75,6 +75,15 @@ class LatestBoardTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await latest_board.fetch_staged_boards(self.conn, 'a"b')
 
+    async def test_primary_without_source_table_keeps_other_cards_on_a_double_miss(self):
+        self.conn.fetch.side_effect = [[row("36kr", payload("Current"))], []]
+        self.conn.fetchval.return_value = False
+        with patch.dict(os.environ, HOTRANK_BOARD_PRIMARY="1"), self.assertLogs(level="WARNING"):
+            result = await self.load([card("cbc"), card("36kr")])
+        self.assertEqual([b["name"] for b in result["data"]], ["36KR"])
+        self.assertEqual(self.conn.fetchval.await_args.args[1], 'public."cbc"')
+        self.conn.fetchrow.assert_not_awaited()
+
     async def test_batch_preserves_blog_card_order_douban_and_cache(self):
         self.conn.fetch.return_value = [
             row("douban_movie", [{"data": payload("A")}, {"data": payload("B")}]),

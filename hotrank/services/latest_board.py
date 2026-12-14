@@ -66,6 +66,10 @@ async def fetch_staged_boards(conn, source):
 async def fetch_source_board(conn, source):
     if not is_board_source(source):
         raise ValueError("Invalid board source")
+    if primary_enabled() and not await conn.fetchval(
+        "SELECT to_regclass($1) IS NOT NULL", f'public."{source}"', timeout=1
+    ):
+        return None
     return await conn.fetchrow(
         f'SELECT data, insert_time FROM public."{source}" '
         "WHERE insert_time IS NOT NULL ORDER BY insert_time DESC, id DESC LIMIT 1"

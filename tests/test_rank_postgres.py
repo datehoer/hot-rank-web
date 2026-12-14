@@ -67,6 +67,8 @@ class RankPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(boards), {"old"})
         rows = await latest_board.fetch_staged_boards(self.conn, "old")
         self.assertEqual([json.loads(r["data"]) for r in rows], [["newest"], ["older"]])
+        self.assertIsNone(await latest_board.fetch_source_board(self.conn, "missing"))
+        self.assertEqual(await self.conn.fetchval("SELECT 1"), 1)
 
     async def test_real_half_index_reranks_and_filters_with_original_scores(self):
         # Only the tiny test fixture discourages explicit sorting, never the API.
