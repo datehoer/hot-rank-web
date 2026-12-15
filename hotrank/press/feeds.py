@@ -79,7 +79,8 @@ PUBLISHERS = {
     "indianexpress": Publisher(
         "The Indian Express", ("indianexpress.com",),
         r"/article/(?:business|technology)/(?:[a-z0-9-]+/){0,2}[a-z0-9-]+-[0-9]{6,9}/?",
-        "#pcl-full-content > p, .story_details > p, .full-details > p",
+        '#pcl-full-content > p, .story_details > p, .full-details > p, '
+        '#pcl-full-content .translation-content-en [id^="translation-content-body-"] > p',
         {key: f"https://indianexpress.com/section/{key}/feed/" for key in ("business", "technology")},
     ),
     "dawn": Publisher(
@@ -201,24 +202,51 @@ def discover(channel, raw):
 def extract(source, raw):
     site = PUBLISHERS[source]
     soup = BeautifulSoup(raw.decode("utf-8", errors="replace"), "lxml")
+    if soup.title and re.fullmatch(
+        r"maintenance|(?:service |temporarily )?unavailable|(?:403 )?(?:access denied|forbidden)|"
+        r"just a moment[.…]*|client challenge|captcha|verify (?:that )?you are human|"
+        r"(?:sign in|log in|login|institutional login|authentication required)(?:\s+[|–-]\s+.{1,90})?",
+        soup.title.get_text(" ", strip=True), re.I,
+    ):
+        return {}
     schemas = list(_schema(soup))
     if (any(str(entry.get("isAccessibleForFree")).rsplit("/", 1)[-1].lower() == "false" for entry in schemas)
             or soup.select_one(".paywall, [data-paywall], .subscription-wall, .piano-paywall")):
         return {}
+    if source == "indianexpress":
+        access = str(schemas[0].get("isAccessibleForFree", "")).strip().lower() if schemas else ""
+        if access not in ("true", "https://schema.org/true", "http://schema.org/true"):
+            return {}
+        if soup.select_one('.ie-premium-content-block, .container-wall-exclusive, [data-premium=true], '
+                           '#paywall, .subscriber-only, .premium-content, '
+                           '[itemprop="isAccessibleForFree"][content="false" i]'):
+            return {}
+        container = soup.select_one("#pcl-full-content, .story_details, .full-details")
+        if container and re.search(r"\b(?:subscribe|sign in|log in|register) (?:now )?to (?:read|continue|unlock)"
+                                   r"|\b(?:subscribers only|subscriber-only story)\b",
+                                   container.get_text(" ", strip=True), re.I):
+            return {}
     for tag in soup.select(
         'aside, nav, footer, figure, figcaption, script, style, noscript, template, [hidden], [aria-hidden="true"], '
-        '.ad, .advertisement, .related, .newsletter, .wp-block-embed, .wp-block-pullquote'
+        '.ad, .ads, .advertisement, .ad-slot, .ad-wrapper, .ad-container, .ad-unit, .adsbygoogle, '
+        '.ie-mobile-ad-carousel-wrapper, [id^="taboola-"], [id^="gpt_ad_"], [id^="div-gpt-ad-"], '
+        '[data-ad-slot], [data-ad-unit], a[rel~="sponsored"], .sponsored-content, .sponsored-links, '
+        '#onetrust-banner-sdk, #onetrust-consent-sdk, .cookie-banner, .cookie-notice, .cookie-consent, '
+        '.related, .related-articles, .related-stories, .recommended-articles, .article-recommendations, '
+        '.newsletter, .newsletter-signup, .subscription-popup, .wp-block-embed, .wp-block-pullquote'
     ):
-        tag.decompose()
+        if tag.parent is not None:
+            tag.decompose()
     paragraphs = []
     for tag in soup.select(site.paragraphs):
         text = " ".join(tag.get_text().split())
         if not text or text.lower().startswith((
             "sign up for ", "sign up to ", "sign up here ", "subscribe to ", "follow us ", "read more:",
-            "also read:", "advertisement", "get our newsletter", "skip past newsletter promotion",
+            "also read:", "get our newsletter", "skip past newsletter promotion",
             "are you interested in this type of content?", "want to stay in the know?",
             "leia também:", "saiba mais:",
-        )) or re.match(r"(?i)^find more .{1,100} coverage here,? and follow ", text):
+        )) or re.fullmatch(r"(?:advertisement|advertising|sponsored links|story continues below advertisement)"
+                           r"\s*[:：]?", text, re.I) or re.match(r"(?i)^find more .{1,100} coverage here,? and follow ", text):
             continue
         paragraphs.append(text)
     if paragraphs and paragraphs[-1].endswith(":"):

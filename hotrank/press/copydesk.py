@@ -68,6 +68,7 @@ PUBLISHERS = {
     'meti': '日本经济产业省', 'rbi': '印度储备银行', 'cna': 'CNA', 'mas': '新加坡金融管理局',
     'bcb': '巴西央行', 'uk_cma': '英国竞争与市场管理局', 'uk_nao': '英国国家审计署',
     'esa': '欧洲航天局', 'science_news': 'Science', 'nature_news': 'Nature',
+    'bls_data': '美国劳工统计局', 'nature_research': 'Nature 研究论文',
 }
 
 

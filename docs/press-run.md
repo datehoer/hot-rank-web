@@ -10,7 +10,10 @@
 
 两个变量都没有设置时，保留原来的本机采集方式。只设置一项、鉴权失败或内部服务出错时，客户端报错退出，不会再逐站发请求。已有的 `--input` 离线编排和 `--replay` 模型响应重放仍可独立使用。
 
-Dawn 商业和 Science 新闻的备用读取服务由 `hotToday` 的 worker 调用。同机部署时，将 `HOTDAY_CF_SCRAPER_KEY` 单独放在本仓库的 `.env.scraper.local`，文件权限设为 `600`。Compose 只给 `hottoday-worker` 加载该文件，更新密钥后需重新创建这个容器。去掉该配置即可停用备用服务。网站、本机旧版采集命令和网络诊断均不会调用它。可用 `--source dawn --source science_news --limit 1 --scope collection` 小范围检查两家来源。
+同机部署时，采集密钥放在本仓库的 `.env.scraper.local`，文件权限设为 `600`。Compose 只给 `hottoday-worker` 加载该文件，更新密钥后需重新创建这个容器。
+
+- `HOTDAY_BLS_API_KEY` 供 `bls_data` 一次批量查询 CPI-U、失业率和非农就业总量。未配置时分别匿名查询。通过内容服务的 `/internal/v1/datasets?sources=bls_data` 读取数据。新闻稿、RSS 和网络诊断都不使用该密钥。
+- `HOTDAY_CF_SCRAPER_KEY` 供 Dawn 商业和 Science 新闻的备用读取服务使用。去掉该配置即可停用备用服务。网站、本机旧版采集命令和网络诊断均不会调用它。可用 `--source dawn --source science_news --limit 1 --scope collection` 小范围检查两家来源。
 
 ~~~sh
 export HOTDAY_API_URL=http://127.0.0.1:7547
@@ -31,6 +34,8 @@ python -m hotrank.press.collect --output "$work/sources.jsonl" --limit 25
 | `--boards-only`、`--feeds-only`、`--feed bbc_africa` | 分别选有详情的热榜、订阅组、指定栏目。订阅栏目可以重复指定，快照按栏目过滤 |
 
 采集报告 `sources.report.json` 提供 `snapshot_id`、`collection_id`、`cutoff` 及各来源状态和错误。判断当次是否抓到新稿时，需查看 `collection_status` 和各来源的 `state`、`origin`。即使本次部分来源失败，窗口内也可能仍有这些来源的早先版本。`dataset` 和 `lead` 不进普通选稿池。连续更新页用真实原址加 `event_key` 区分每条事件，已刊引用也保留该编号。
+
+使用 hotToday 服务时，Ars AI 的批量刷新只读公开订阅，Nature 和印度快报仅将确认免费的文章写入正文。仅有标题或订阅摘要的条目保留为 `lead`，可在采集中心或 `/internal/v1/articles?sources=ars_ai&content_status=lead` 查看。这类条目不会进入刊物的正文快照。重试、逐次网络记录、24 小时及 7 天成功率由 hotToday 提供。未配置内部服务时的本机采集命令保留原有联网方式。
 
 收到某一期的快照编号后，可重新下载同一批资料。下面的操作只读取冻结快照。不会触发采集或重新计算截止时间。
 

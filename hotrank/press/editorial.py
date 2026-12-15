@@ -10,13 +10,13 @@ from urllib.parse import parse_qsl, urlsplit
 # Approximate the trial issue's text budget by story counts until lengths are known.
 _SHARES = {"tech": 55, "business": 30, "world": 15}
 _STATS = {"stats_cn", "ons", "abs_au", "destatis", "eurostat", "federalreserve", "worldbank",
-          "tsmc_ir", "sec_edgar", "bls", "bea", "hkexnews", "meti", "rbi", "mas", "bcb", "uk_cma", "uk_nao"}
+          "tsmc_ir", "sec_edgar", "bls", "bls_data", "bea", "hkexnews", "meti", "rbi", "mas", "bcb", "uk_cma", "uk_nao"}
 _AI = {"openai", "anthropic", "deepmind", "huggingface", "arxiv", "anthropic_engineering",
        "anthropic_research", "deepseek_updates", "qwen", "metr", "mlperf", "ars_ai",
        "google_research", "mistral", "meta_ai", "artificial_analysis"}
 _TECH = {"techcrunch", "ieeespectrum", "heise", "ifanr", "ithome", "sspai",
          "techcabal", "disruptafrica", "restofworld", "techeu", "tecnoblog",
-         "tomshardware", "nvidia_news", "esa", "science_news", "nature_news"}
+         "tomshardware", "nvidia_news", "esa", "science_news", "nature_news", "nature_research"}
 _FINANCE = {"bizwatch", "diyicaijing", "wallstreetcn", "36kr"}
 _TOPICS = (
     ("business", "经济与商业",

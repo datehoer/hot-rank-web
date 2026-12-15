@@ -65,6 +65,13 @@ class FeedExtractionTest(unittest.TestCase):
                 self.assertNotIn("content", row)
                 extra = '<p hidden>ads</p><p>Sign up for alerts now</p><aside><p>related</p></aside>'
                 page = "<p>navigation</p>" + template.format(BODY + extra) + "<p>comments</p>"
+                if source == "indianexpress":
+                    self.assertEqual(feeds.extract(source, page.encode()), {})
+                    page = ('<script type="application/ld+json">{"@type":"NewsArticle",'
+                            '"isAccessibleForFree":true}</script>' + page)
+                    for marker in ('<div class="ie-premium-content-block"></div>',
+                                   '<div class="container-wall-exclusive"></div>'):
+                        self.assertEqual(feeds.extract(source, (page + marker).encode()), {})
                 result = feeds.extract(source, page.encode())
                 self.assertEqual(result, {
                     "content": "\n\n".join(TEXT), "article_kind": "article", "article_credit": publisher.name,
@@ -117,6 +124,15 @@ class FeedExtractionTest(unittest.TestCase):
             + rich.format("<p>Sign up here for alerts.</p>") + "</main>"
         )
         self.assertEqual(feeds.extract("bbc", page.encode())["content"], "\n\n".join(TEXT))
+
+    def test_advertising_as_a_topic_is_preserved_but_slots_and_maintenance_are_not(self):
+        ending = "Advertisements are one source of revenue for publishers."
+        markup = ('<div class="article-content">' + BODY + '<p class="cookie-banner">Consent</p>'
+                  '<p data-ad-slot="mid">Promotion</p><p class="related-stories">Other headlines</p>'
+                  '<p>Story continues below advertisement</p><p>' + ending + '</p></div>')
+        self.assertEqual(feeds.extract("techeu", markup.encode())["content"], "\n\n".join([*TEXT, ending]))
+        for title in ("Maintenance", "Access Denied", "Sign in | News", "Just a moment..."):
+            self.assertEqual(feeds.extract("techeu", (f"<title>{title}</title>" + markup).encode()), {})
 
     def test_non_news_filter_uses_genre_not_a_subject_or_place(self):
         base = {"source": "guardian", "hot_label": "New investment figures",
