@@ -121,13 +121,15 @@ class Client:
         }
         if args.feed:
             payload["channels"] = list(dict.fromkeys(args.feed))
+        if getattr(args, "include_datasets", False):
+            payload["include_datasets"] = True
         snap = await self.request("/snapshots", payload)
         if snap.get("job_id") and UUID(snap["job_id"]) != UUID(job["collection_id"]):
             raise ServiceError("Snapshot belongs to another collection")
         snap.update(job_id=job["collection_id"], collection_status=job["status"])
         return snap
 
-    async def export(self, snap, output):
+    async def export(self, snap, output, *, include_datasets=False):
         """Store the exact server export. A partial transfer cannot replace an earlier copy."""
         identifier = UUID(snap["id"])
         report = dict(snap["report"], snapshot_id=str(identifier), collection_id=snap.get("job_id"))
@@ -137,6 +139,8 @@ class Client:
         if cutoff.utcoffset() is None or not isinstance(report.get("sources"), dict):
             raise ServiceError("Invalid snapshot report")
         report["cutoff"] = cutoff.astimezone(LOCAL).isoformat()
+        if include_datasets:
+            report["include_datasets"] = True
         if not report["written"]:
             return report
         output = Path(output)
@@ -156,7 +160,8 @@ class Client:
                 for line in temp:
                     row = json.loads(line)
                     if (not isinstance(row, dict) or row.get("source") not in report["sources"]
-                            or row.get("article_kind") not in ("article", "abstract")
+                            or not (row.get("article_kind") in ("article", "abstract")
+                                    or (include_datasets and row.get("article_kind") == "dataset"))
                             or not all(isinstance(row.get(k), str) and row[k].strip()
                                        for k in ("hot_url", "hot_label", "content"))):
                         raise ServiceError("Unexpected item in HotDay press snapshot")
@@ -172,7 +177,7 @@ class Client:
 async def collect(args):
     async with _session() as client:
         snap = await client.snapshot(args)
-        return await client.export(snap, args.output)
+        return await client.export(snap, args.output, include_datasets=getattr(args, "include_datasets", False))
 
 
 async def resolve(source, url):

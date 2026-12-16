@@ -166,6 +166,8 @@ def inspect(chart, evidence, sources):
         result['rows'].append(dict(label=label, value=value, ref=ref))
     if failure := next((row['status'] for row in audit['rows'] if row['status'] != 'ok'), None):
         return stop(failure)
+    if re.search(r'口径(?:不一|不同|各异)|不可(?:直接)?比较|不宜(?:直接)?(?:横向)?(?:比较|对比)', note):
+        return stop('not_comparable')
     if period_conflict(title, note):
         return stop('period_conflict')
     periods = years(result['rows'])

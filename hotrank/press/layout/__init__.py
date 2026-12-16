@@ -16,6 +16,8 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
+from .typography import compact
+
 HERE = Path(__file__).resolve().parent
 # Optional fallback on a Codex desktop. A normal Python/Node install takes priority.
 RUNTIME = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies"
@@ -119,6 +121,16 @@ def read_issue(path: Path) -> dict:
     issue = {"date": date.isoformat(), "slot": raw["slot"],
              "number": _text(raw.get("number"), "number"),
              "cover": _image(path.parent, raw.get("cover")), "articles": []}
+    style = raw.get("typography", "classic")
+    if style not in ("classic", "compact"):
+        raise ValueError("未知的排印样式")
+    if style == "compact":
+        issue["typography"] = style
+    variant = raw.get("variant")
+    if variant in ("自动版", "主编版", "D2.1 · 修订") or (
+        isinstance(variant, str) and re.fullmatch(r"(?:C[1-9][0-9]?|D[12]) · [A-Za-z][A-Za-z0-9-]{0,11}", variant)
+    ):
+        issue["variant"] = variant
     seen = set()
     for entry in _array(raw.get("articles"), "articles"):
         if not isinstance(entry, dict):
@@ -141,6 +153,13 @@ def read_issue(path: Path) -> dict:
                 scores = [len(wanted.intersection(group)) if isinstance(group, list) else 0 for group in refs]
                 if any(scores):
                     story["chart_after"] = scores.index(max(scores)) + 1
+        if style == "compact":
+            for field in ("title", "deck"):
+                story[field] = compact(story[field])
+            story["paragraphs"] = [compact(p) for p in story["paragraphs"]]
+            if "chart" in story:
+                for field in ("title", "note"):
+                    story["chart"][field] = compact(story["chart"][field])
         issue["articles"].append(story)
     return issue
 

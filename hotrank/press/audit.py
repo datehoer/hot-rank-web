@@ -7,12 +7,16 @@ import json
 from pathlib import Path
 import shutil
 
-from . import copydesk, editorial, gateway, layout, pipeline
+from . import copydesk, coverage, editorial, gateway, layout, pipeline
 from .records import read, write, fingerprint
 
 
 def _key(title, text, refs):
-    return fingerprint([title, text, refs])
+    # The print copy normalizes nonbreaking hyphens and trims edge whitespace.
+    # Apply exactly those changes when matching the original model response.
+    def plain(value):
+        return value.strip().replace('\u2011', '-') if isinstance(value, str) else value
+    return fingerprint([plain(title), [plain(p) for p in text], refs])
 
 
 def original_charts(folder):
@@ -37,13 +41,19 @@ def examine(source, output, *, client=None, writer='gpt-6.2-sol', brief='gpt-6-l
     if not 1 <= workers <= 6:
         raise ValueError('invalid worker count')
     issue = read(source / 'issue.json')
-    cutoff = datetime.fromisoformat(read(source / 'snapshot.json')['cutoff'])
-    cards = {c['id']: c for c in read(source / 'candidates.json')}
+    archive = read(source / 'snapshot.json')
+    cutoff = datetime.fromisoformat(archive['cutoff'])
+    classic = not archive.get('newsroom')
+    cards, supplements = coverage.materials(source)
     original = original_charts(source)
     tasks = []
-    for i, article in enumerate(issue['articles']):
-        rows = [dict(cards[k]) for k in article['packet']]
+    for i, (article, packet) in enumerate(coverage.packets(issue['articles'], cards, supplements)):
+        rows = [dict(card) for card in packet]
         rows[0]['category'], rows[0]['section'] = editorial.classify(rows[0])
+        if archive.get('newsroom') == 3:
+            rows[0].update(_desk_v3=True, section=article['section'])
+            if article['section'] == '最后一页' and i == len(issue['articles']) - 1:
+                rows[0]['_closing'] = True
         raw = dict(title=article['title'], paragraphs=[dict(text=t, refs=ids) for t, ids in zip(
             article['paragraphs'], article['refs'], strict=True)])
         matches = original.get(_key(article['title'], article['paragraphs'], article['refs']), {})
@@ -53,13 +63,17 @@ def examine(source, output, *, client=None, writer='gpt-6.2-sol', brief='gpt-6-l
             raw['chart'] = next(iter(matches.values()))
         elif article.get('chart_check', 'none') != 'none':
             raise ValueError(f"missing or ambiguous archived proposal for {article['id']}")
-        check = copydesk.checked_story(rows, raw)
+        check = copydesk.checked_story(rows, raw, classic=classic)
         check.update({k: article[k] for k in ('packet', 'image', 'deck', 'region', 'country') if k in article})
         if check['id'] != article['id'] or check['sources'] != article['sources']:
             raise ValueError('archive source or ID mismatch')
         tasks.append((i, rows, check, raw.get('chart')))
     snapshot = dict(source=fingerprint(issue), materials=fingerprint(cards), cutoff=cutoff.isoformat(),
                     proposals=fingerprint([t[-1] for t in tasks]))
+    if not classic:
+        snapshot['newsroom'] = archive['newsroom']
+    if supplements:
+        snapshot['supplements'] = fingerprint(supplements)
     if (output / 'snapshot.json').exists() and read(output / 'snapshot.json') != snapshot:
         raise ValueError('audit inputs changed')
     if (output / 'issue.json').exists() and not (output / 'snapshot.json').exists():
@@ -73,17 +87,18 @@ def examine(source, output, *, client=None, writer='gpt-6.2-sol', brief='gpt-6-l
         initial = check['chart_audit']
         if client:
             result, response, proof = pipeline._proof(output, rows, check, cutoff=cutoff, previous=previous,
-                feature=i == 0, writer=writer, brief=brief, client=client, fixed=False)
+                feature=i == 0, writer=writer, brief=brief, client=client, fixed=False, classic=classic)
         else:
-            flags = copydesk.findings(check, copydesk.evidence(rows), cutoff.date(), previous)
+            flags = copydesk.findings(check, copydesk.evidence(rows, classic=classic), cutoff.date(), previous,
+                                      desk_v3=bool(rows[0].get('_desk_v3')))
             proof = dict(initial=flags, final=flags, action='inspect')
             result, response = check, None
-        entry = dict(id=before['id'], title=before['title'], old_section=before['section'],
+        entry = dict(id=before['id'], packet=before['packet'], title=before['title'], old_section=before['section'],
                      section=rows[0]['section'], category=rows[0]['category'],
                      old_chart=before.get('chart_check', 'none'), proposal=proposal,
                      initial_chart=initial, proof=proof)
         if result:
-            entry['final_chart'] = copydesk.finish_chart(result, rows)
+            entry['final_chart'] = copydesk.finish_chart(result, rows, classic=classic)
             entry['final_title'] = result['title']
             entry['changed'] = [n for n, (a, b) in enumerate(zip(before['paragraphs'], result['paragraphs']), 1)
                                 if a != b]
@@ -94,7 +109,8 @@ def examine(source, output, *, client=None, writer='gpt-6.2-sol', brief='gpt-6-l
         replies = list(pool.map(recheck, tasks))
     entries = [entry for _, entry, _ in replies]
     write(output / 'audit.json', entries)
-    report = dict(articles=len(entries), sections_changed=sum(e['old_section'] != e['section'] for e in entries),
+    report = dict(articles=len(entries), candidates=len(cards), supplements=len(supplements),
+                  sections_changed=sum(e['old_section'] != e['section'] for e in entries),
                   topics=dict(Counter(e['category'] for e in entries)),
                   initial_chart=dict(Counter(e['initial_chart']['status'] for e in entries)),
                   final_chart=dict(Counter(e['final_chart']['status'] for e in entries if e.get('final_chart'))),

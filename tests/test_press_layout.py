@@ -1,5 +1,6 @@
 """Offline issue tests. The integration tests need the optional print runtime."""
 
+import base64
 import json
 import os
 from collections import Counter
@@ -142,8 +143,80 @@ class LayoutTest(unittest.TestCase):
                 render(self.write(sample()), self.pdf)
         self.check_dependencies(str(error.exception))
         self.assertIn("段落有遗漏", str(error.exception))
+
+    def test_searchable_chinese_respects_font_specific_aliases(self):
+        try:
+            from pypdf import PdfWriter
+            from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+            from hotrank.press.layout.verify import _restore_text
+        except ModuleNotFoundError as exc:
+            self.check_dependencies(str(exc))
+            raise
+
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=400, height=500)
+        fonts = DictionaryObject()
+        page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'): fonts})
+        for name in ('/Subset+STSongti-SC-Regular', '/Other'):
+            cmap = DecodedStreamObject()
+            cmap.set_data(b'<01> <2F1C>\n<02> <2F1D>\n<03> <2EE5>\n<04> <2EC9>\n')
+            fonts[NameObject(name)] = DictionaryObject({
+                NameObject('/BaseFont'): NameObject(name), NameObject('/ToUnicode'): cmap})
+        _restore_text(writer)
+        self.assertIn(b'<01> <53E3>', fonts['/Subset+STSongti-SC-Regular']['/ToUnicode'].get_data())
+        self.assertEqual(fonts['/Other']['/ToUnicode'].get_data(),
+                         b'<01> <53C8>\n<02> <53E3>\n<03> <9C7C>\n<04> <8D1D>\n')
         self.assertFalse(self.pdf.exists())
         self.assertFalse((self.folder / "summary.json").exists())
+
+    def test_sol_illustrated_openings_stay_with_text(self):
+        data = sample(6)
+        # Opaque one-pixel PNG, enlarged by the same CSS as real square illustrations.
+        (self.folder / "square.png").write_bytes(base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        for story in data["articles"]:
+            story.update(image="square.png", paragraphs=["列车沿着海岸驶向下一站。" * 12] * 3)
+        data["articles"][-1]["section"] = "最后一页"
+        for variant in ("D1 · Sol", "D2 · Sol"):
+            with self.subTest(variant=variant):
+                data["variant"] = variant
+                result = self.cli(data)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for entry in json.loads(result.stdout)["toc"]:
+                    self.assertEqual(entry["image_page"], entry["start"])
+                    self.assertGreaterEqual(entry["image_height_px"], 210)
+                    self.assertGreaterEqual(entry["opening_lines"], 3)
+
+    def test_compact_punctuation_preserves_sources_and_number_groups(self):
+        from hotrank.press.layout.typography import compact
+        raw = '集团称，Liquid Intelligent Technologies已连接689所学校；另有385,200名学生。增长3.5%。'
+        result = '集团称, Liquid Intelligent Technologies 已连接 689 所学校; 另有 385,200 名学生。增长 3.5%。'
+        self.assertEqual(compact(raw), result)
+        self.assertEqual(compact(result), result)
+        data = sample()
+        story = data['articles'][0]
+        story['paragraphs'][0] = raw
+        self.assertEqual(read_issue(self.write(data))['articles'][0]['paragraphs'][0], raw)
+        data['typography'] = 'compact'
+        printed = read_issue(self.write(data))['articles'][0]
+        self.assertEqual(printed['paragraphs'][0], result)
+        self.assertEqual(printed['sources'], story['sources'])
+        self.assertEqual(json.loads(self.path.read_text())['articles'][0]['paragraphs'][0], raw)
+
+    def test_compact_columns_keep_english_words_and_thousands_together(self):
+        data = sample()
+        data.update(typography='compact', variant='D2.1 · 修订')
+        line = ('Nuvion此前也通过收购扩张：该公司于2026年10月收购尼日利亚金融科技企业Evolution，'
+                '后者开发多币种账户和跨境支付产品。集团称，Liquid Intelligent Technologies已连接689所学校，'
+                '让超过385,200名学习者能够上网；Econet InfraCo另为100所学校接通网络。')
+        data['articles'][0]['paragraphs'] = [line * 32]
+        result = self.cli(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        from pypdf import PdfReader
+        reader = PdfReader(self.pdf)
+        text = '\n'.join(page.extract_text() for page in reader.pages)
+        for word in ('Evolution', 'Nuvion', 'Liquid', 'Intelligent', 'Technologies', '385,200'):
+            self.assertEqual(text.count(word), 32, word)
 
     def test_cli_paginated_issue_and_long_unpunctuated_text(self):
         data = sample(23)
@@ -172,6 +245,8 @@ class LayoutTest(unittest.TestCase):
                 article["title"] += "城市图书馆周末延长开放时间，居民最希望增加哪些服务？"
         figures = [chart(), chart("table"), chart(values=["-5", "-2.2"]),
                    chart(values=["0.00", "0"]), chart(values=["1", "2", "3", "4", "5"])]
+        # Some Chromium CMaps on macOS encode the last glyph as radical U+2EC5.
+        figures[0]["rows"][0]["label"] = "承认有偏见"
         for i, figure in enumerate(figures):
             data["articles"][i]["chart"] = figure
         data["articles"][2]["paragraphs"].pop()

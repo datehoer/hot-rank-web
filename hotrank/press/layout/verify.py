@@ -15,7 +15,8 @@ from pypdf.generic import DecodedStreamObject, NameObject
 
 # Some macOS Chinese fonts expose shape aliases as radicals in Chromium's text
 # map. Restore the searchable character without changing the printed glyph.
-RADICALS = dict(zip("⻓⻄⻋⻚⻨⻢⻣⻆⻔⺟⺠⻁⻝⻛⻬⼜", "长西车页麦马骨角门母民虎食风齐口"))
+# Most fonts normalize U+2F1C and U+2F1D to 又 and 口 respectively.
+RADICALS = dict(zip("⻓⻄⻋⻚⻨⻢⻣⻆⻔⺟⺠⻁⻝⻛⻬⻅⻉⻥", "长西车页麦马骨角门母民虎食风齐见贝鱼", strict=True))
 
 
 def _fonts(obj):
@@ -28,11 +29,13 @@ def _fonts(obj):
 
 
 def _restore_text(writer):
-    def replace(match):
+    def replace(match, songti):
         c = chr(int(match[2], 16))
         if not 0x2E80 <= ord(c) < 0x2FE0:
             return match[0]
-        mapped = RADICALS.get(c, unicodedata.normalize("NFKC", c))
+        # STSongti maps its mouth glyph to U+2F1C. Applying this exception to
+        # other fonts would turn, for example, 又回到队里 into 口回到队里.
+        mapped = "口" if c == "⼜" and songti else RADICALS.get(c, unicodedata.normalize("NFKC", c))
         return match[1] + f"<{ord(mapped):04X}>"
 
     seen = set()
@@ -43,7 +46,9 @@ def _restore_text(writer):
                 continue
             seen.add(id(font))
             raw = font["/ToUnicode"].get_data().decode("latin1")
-            fixed = re.sub(r"^(<[0-9a-fA-F]+>\s+)<([0-9a-fA-F]{4})>$", replace, raw, flags=re.M)
+            songti = "STSongti-SC" in str(font.get("/BaseFont", ""))
+            fixed = re.sub(r"^(<[0-9a-fA-F]+>\s+)<([0-9a-fA-F]{4})>$",
+                           lambda match: replace(match, songti), raw, flags=re.M)
             if fixed != raw:
                 cmap = DecodedStreamObject()
                 cmap.set_data(fixed.encode("latin1"))
@@ -78,8 +83,16 @@ def _verify_text(reader, issue, layout, offset):
     actual = []
     pages = [_clean(page.extract_text()) for page in reader.pages]
     _require(all("\ufffd" not in text for text in pages), "PDF 有缺字")
+    if issue.get("variant", "").startswith(("C", "D")):
+        _require(_clean(issue["variant"]) in pages[0] and _clean(issue["articles"][0]["title"]) in pages[0],
+                 "封面版别或标题回读失败")
     for article, entry in zip(issue["articles"], layout["toc"]):
         heading = pages[offset + entry["start"] - 1]
+        if issue.get("variant", "").startswith("D") and "image_page" in entry:
+            objects = reader.pages[offset + entry["start"] - 1]["/Resources"].get("/XObject", {})
+            _require(entry["image_page"] == entry["start"] and entry["opening_lines"] > 0
+                     and any(obj.get_object().get("/Subtype") == "/Image" for obj in objects.values()),
+                     f"开篇插图回读失败 {entry['id']}")
         _require(_clean(article["title"]) in pages[entry["toc_page"]] and
                  all(_clean(article[key]) in heading for key in ("title", "section", "deck")),
                  f"标题或导语回读失败 {entry['id']}")

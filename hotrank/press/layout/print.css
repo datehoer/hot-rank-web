@@ -70,6 +70,8 @@ h2 { font: 850 30px/1.22 var(--serif); letter-spacing: -.046em; text-wrap: balan
 .lead { margin-bottom: 22px }
 .lead .label { font-size: 14.6px; margin-bottom: 13px }
 .lead h2 { font-size: 44px; line-height: 1.19 }
+.long-closing .lead h2 { font-size: 36px }
+.long-closing .col p { line-height: 1.58; margin-bottom: 6px }
 .lead .deck { font-size: 19px; padding-bottom: 17px; line-height: 1.55 }
 .sources { font: 500 11.8px/1.65 var(--sans); color: #3d5369; letter-spacing: .015em; margin: 4px 0 9px }
 .sources a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #9eabba }
@@ -128,3 +130,12 @@ h2 { font: 850 30px/1.22 var(--serif); letter-spacing: -.046em; text-wrap: balan
   margin: auto; color: #ef7659; text-align: center; font: italic 285px/1.2 var(--italic);
   letter-spacing: -.09em; padding-right: .09em;
 }
+
+/* A long Latin word should leave a short line, never stretch a few Han glyphs. */
+.compact .col p, .compact .deck {
+  text-align: left; text-justify: none; text-wrap: pretty; letter-spacing: normal;
+  word-break: normal; overflow-wrap: break-word; hyphens: none;
+}
+.compact { text-autospace: no-autospace; }
+.compact .news:not(.long-closing) .col p { line-height: 1.72; margin-bottom: 7px; }
+.compact .col p + p:not(.continued) { text-indent: 1.5em; }

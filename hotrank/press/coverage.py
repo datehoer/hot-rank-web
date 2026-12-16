@@ -11,6 +11,71 @@ from . import copydesk, editorial
 from .records import read
 
 
+def materials(run):
+    """Keep the original shortlist separate from supporting evidence."""
+    def index(filename):
+        values = read(run / filename)
+        if not isinstance(values, list):
+            raise ValueError(f'expected an array in {filename}')
+        lookup = {}
+        for card in values:
+            key = card.get('id') if isinstance(card, dict) else None
+            if type(key) is not int or key < 1 or key in lookup:
+                raise ValueError(f'invalid or duplicate material ID in {filename}')
+            lookup[key] = card
+        return lookup
+
+    candidates = index('candidates.json')
+    supplements = index('supplements.json') if (run / 'supplements.json').is_file() else {}
+    if candidates.keys() & supplements.keys():
+        raise ValueError('conflicting candidate and supplement IDs')
+    return candidates, supplements
+
+
+def packets(articles, candidates, supplements, *, allow_missing=False):
+    """Only a shortlisted article can lead. Preserve packet order for evidence IDs."""
+    all_cards = candidates | supplements
+    lead_ids = {str(i) for i in candidates}
+    seen = set()
+    for article in articles:
+        lead = article.get('id')
+        if not isinstance(lead, str) or lead not in lead_ids or lead in seen:
+            raise ValueError('unknown or duplicate article ID')
+        seen.add(lead)
+        if allow_missing and 'packet' not in article:
+            # Some early coverage exports only recorded URLs.
+            yield article, candidates.values()
+            continue
+        ids = article.get('packet')
+        if (not isinstance(ids, list) or not ids or str(ids[0]) != lead
+                or any(type(i) is not int or i not in all_cards for i in ids)
+                or len(set(ids)) != len(ids)):
+            raise ValueError('unknown, duplicate or conflicting packet ID')
+        yield article, [all_cards[i] for i in ids]
+
+
+def _addresses(reference, classic):
+    """A manuscript and its journal record are two links for one cited source."""
+    if classic:
+        return {editorial.event_key(reference)}
+    # Matching a published manuscript requires its exact version. Editorial
+    # event deduplication deliberately collapses distinct arXiv version URLs.
+    return {(reference[key], str(reference.get('event_key') or ''))
+            for key in ('url', 'fulltext_url', 'journal_url') if reference.get(key)}
+
+
+def _cited_sources(article, packet, classic):
+    origins = [(row['source'], _addresses(copydesk.source(row, classic=classic), classic)) for row in packet]
+    cited = set()
+    for ref in article['sources']:
+        keys = _addresses(ref, classic)
+        matches = {source for source, addresses in origins if keys and keys <= addresses}
+        if len(matches) != 1:
+            raise ValueError('unknown or ambiguous source in published packet')
+        cited.update(matches)
+    return cited
+
+
 def _owner(key, names):
     # Feed keys suffix the source ID with the channel. IDs may themselves contain "_".
     return max((name for name in names if key == name or key.startswith(name + '_')),
@@ -26,7 +91,9 @@ def report(path):
     collection = read(folder / 'sources.report.json')
     if datetime.fromisoformat(snapshot['cutoff']) != datetime.fromisoformat(collection['cutoff']):
         raise ValueError('source and publication cutoffs differ')
-    cards = read(run / 'candidates.json')
+    classic = not snapshot.get('newsroom')
+    candidates, supplements = materials(run)
+    cards = candidates.values()
     selection = read(run / 'selection.json')
     articles = read(run / 'issue.json')['articles']
     if (run / 'previous_urls.json').is_file():
@@ -38,10 +105,11 @@ def report(path):
         raise ValueError('archive has no previous URL list')
     else:
         urls = []
-    previous = {editorial.event_key(u) for u in urls}
+    previous = {key for ref in urls for key in editorial.event_keys(ref)}
     current = editorial.prepare(rows, cutoff=datetime.fromisoformat(snapshot['cutoff']),
                                 previous=urls, limit=len(cards))
-    names = set(copydesk.PUBLISHERS) | {r['source'] for r in rows}
+    publishers = {r['source'] for r in rows + list(cards) + list(supplements.values())}
+    names = set(copydesk.PUBLISHERS) | publishers
     by_source = defaultdict(Counter)
     for key, counts in collection['sources'].items():
         source = _owner(key, names)
@@ -54,16 +122,15 @@ def report(path):
         by_source[source].update(totals)
     selected = {str(c['id']): c['source'] for c in cards}
     recommendations = Counter(selected[str(i)] for i in set(selection.get('recommended', [])))
-    primary = Counter(selected[item['id']] for item in articles)
-    origins = {editorial.event_key(row): row['source'] for row in cards}
-    citations = Counter()
-    for article in articles:
-        citations.update({origins[editorial.event_key(s)] for s in article['sources']})
+    primary, citations = Counter(), Counter()
+    for article, packet in packets(articles, candidates, supplements, allow_missing=classic):
+        primary[selected[article['id']]] += 1
+        citations.update(_cited_sources(article, packet, classic))
     results = []
-    for key in sorted(set(by_source) | {r['source'] for r in rows}):
+    for key in sorted(set(by_source) | publishers):
         stats = by_source[key]
         sample = [r for r in rows if r['source'] == key]
-        prior = sum(editorial.event_key(r) in previous for r in sample)
+        prior = sum(not previous.isdisjoint(editorial.event_keys(r)) for r in sample)
         results.append({
             '来源': key, '名称': copydesk.PUBLISHERS.get(key, key),
             '索引错误': stats['index'],
@@ -80,6 +147,7 @@ def report(path):
             '正文字符中位数': median([len(r.get('content') or '') for r in sample]) if sample else '',
             '往期同链接': prior, '排除往期同链接后': len(sample) - prior,
             '原候选': sum(c['source'] == key for c in cards),
+            '补充材料': sum(c['source'] == key for c in supplements.values()),
             '原推荐': recommendations[key], '原刊主稿': primary[key], '原刊实际引用篇数': citations[key],
             '现规则同规模候选': sum(c['source'] == key for c in current)})
     return results

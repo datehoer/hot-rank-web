@@ -85,6 +85,17 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls[-1][-1], "format=jsonl")
         self.assertEqual({c[2] for c in self.calls}, {"Bearer test-write"})
 
+    async def test_datasets_only_when_explicitly_requested(self):
+        self.args.include_datasets = True
+        dataset = dict(ROW, article_kind="dataset", tables=[{"rows": [["2026", "124"]]}])
+        self.routes[f"GET /snapshots/{self.snap}/export"] = json.dumps(dataset).encode()
+        with patch.object(internal.asyncio, "sleep", AsyncMock()):
+            report = await internal.collect(self.args)
+        self.assertTrue(self.calls[-2][1]["include_datasets"])
+        self.assertTrue(report["include_datasets"])
+        self.assertEqual(json.loads(self.output.read_text()), dataset)
+        self.assertFalse(editorial.prepare([dataset], cutoff=CUTOFF))
+
     async def test_channel_uses_registry_and_filters_snapshot(self):
         self.args.feed = ["diyicaijing_test"]
         self.args.scope = "collection"

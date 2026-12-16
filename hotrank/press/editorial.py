@@ -2,10 +2,11 @@
 
 import re
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from math import ceil
 from unicodedata import normalize
 from urllib.parse import parse_qsl, urlsplit
+from zoneinfo import ZoneInfo
 
 # Approximate the trial issue's text budget by story counts until lengths are known.
 _SHARES = {"tech": 55, "business": 30, "world": 15}
@@ -109,9 +110,23 @@ _JOIN = re.compile(r"\s*(?:,?\s*(?:and|or) (?:the )?|[,、&和与及])\s*", re.I
 _DATELINE = re.compile(r"^(?:By [^\n]+\n+)?[^\n]{0,70}\((?:Yonhap|Reuters|AP)\)\s*[-–—]+\s*", re.I)
 
 
+def _publisher_country(row):
+    # hotToday supplies outlet metadata alongside country. Older snapshots also
+    # use a bare country code, or a region/country pair, as an editorial tag.
+    if "publisher_country" in row:
+        return row["publisher_country"]
+    if row.get("region") not in REGIONS and any(row.get(k) for k in ("publisher", "language", "source_type")):
+        return row.get("country")
+    return None
+
+
 def geography(row) -> tuple[str, str]:
     """Use an event annotation, then headline, then lead. Never use the outlet's address."""
-    region, country = row.get("region"), row.get("country")
+    region, country = row.get("event_region"), row.get("event_country")
+    if region not in REGIONS and not (isinstance(country, str) and country in _REGION):
+        region, country = row.get("region"), row.get("country")
+        if region not in REGIONS and _publisher_country(row) == country:
+            country = None
     if region == "global":
         return "global", ""
     if isinstance(country, str) and country in _REGION:
@@ -230,41 +245,180 @@ def event_key(record):
     return _url_key(url), str(event or "")
 
 
-def age_bucket(row, cutoff):
-    """Do not give a date-only source an invented midnight publication time."""
-    for field in ('article_published_at', 'feed_published_at'):
-        try:
-            stamp = datetime.fromisoformat(row.get(field))
-        except (TypeError, ValueError):
-            continue
-        if stamp.utcoffset() is not None:
-            hours = (cutoff.astimezone(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds() / 3600
-            return 'under_12h' if hours < 12 else '12_to_24h' if hours < 24 else 'over_24h'
-    return 'date_only' if row.get('article_date') else 'unknown'
+def event_keys(record):
+    """Match redirects, syndicated copies and the manuscript behind a journal entry."""
+    key = event_key(record)
+    keys = {key}
+    if isinstance(record, dict):
+        for field in ("canonical_url", "original_url", "fulltext_url", "journal_url"):
+            if address := _url_key(record.get(field)):
+                keys.add((address, key[1]))
+    return keys
 
 
-def _publication(row, cutoff):
-    """Return local day and a precision label, or None for future material."""
-    for field, label in (("article_published_at", "原文时间"), ("feed_published_at", "订阅时间")):
-        if not row.get(field):
-            continue
-        try:
-            stamp = datetime.fromisoformat(row[field])
-        except (ValueError, TypeError):
-            continue
-        if stamp.utcoffset() is not None:
-            if stamp.astimezone(timezone.utc) >= cutoff.astimezone(timezone.utc):
-                return None
-            day = stamp.astimezone(cutoff.tzinfo).date()
-            return day, f"{label}换算至截稿地为 {day}"
+def _instant(value):
+    """Only an offset-aware instant may be localized or compared to the cutoff."""
     try:
-        day = date.fromisoformat(row.get("article_date"))
+        stamp = datetime.fromisoformat(value)
+        if stamp.utcoffset() is not None:
+            return stamp.astimezone(timezone.utc)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return None
+
+
+def _article_day(row):
+    try:
+        return date.fromisoformat(row.get("article_date"))
     except (ValueError, TypeError):
-        return date.min, "发布日期待核"
-    # A date-only article already in this snapshot may be from tomorrow in Asia.
-    if day > cutoff.astimezone(timezone(timedelta(hours=14))).date():
         return None
-    return min(day, cutoff.date()), f"原站日期 {day}"
+
+
+def _brasil_feed_matches(row, feed):
+    """Only trust the publisher's feed item for this exact article."""
+    url = _url_key(row.get("hot_url"))
+    if not url or url[0] != "agenciabrasil.ebc.com.br":
+        return False
+    record = row.get("source_record")
+    if record is not None:
+        if not isinstance(record, dict) or _url_key(record.get("hot_url")) != url:
+            return False
+        if _instant(record.get("feed_published_at")) != feed:
+            return False
+        if record.get("feed_channel") != "agenciabrasil_news":
+            return False
+    return row.get("feed_channel") == "agenciabrasil_news"
+
+
+def resolve_publication(row):
+    """Opt in for new input only. Replaying a frozen edition must retain its original clocks."""
+    result = dict(row)
+    source = row.get("source")
+    if source not in ("agenciabrasil", "unnews", "deepmind") or row.get("publication_basis"):
+        return result
+    feed = _instant(row.get("feed_published_at"))
+    if not feed:
+        return result
+    article = _instant(row.get("article_published_at"))
+    if source == "agenciabrasil":
+        visible = _instant(row.get("visible_published_at"))
+        fetched = _instant(row.get("fetched_at"))
+        matched = _brasil_feed_matches(row, feed)
+        # The page prints minutes. A conflicting visible value always blocks
+        # the metadata-only fallback, even when its offset looks familiar.
+        if "visible_published_at" in row:
+            if not visible and article == feed:
+                return result
+            agrees = visible and visible.replace(second=0, microsecond=0) == feed.replace(second=0, microsecond=0)
+            use_feed = matched and agrees and (not fetched or feed <= fetched)
+            basis = "brasil_visible_feed" if use_feed else "brasil_unverified"
+        elif article and article - feed == timedelta(hours=3):
+            # On older exports the page was already fetched before its alleged
+            # release. Use an observed RSS instant, never a blanket subtraction.
+            use_feed = matched and fetched and feed <= fetched < article
+            basis = "brasil_feed_before_fetch" if use_feed else "brasil_unverified"
+        else:
+            return result
+        if use_feed:
+            result.update(article_published_at=row["feed_published_at"], published_precision="instant")
+            if "article_date" in row:
+                result["article_date"] = feed.astimezone(ZoneInfo("America/Sao_Paulo")).date().isoformat()
+    elif source == "unnews" and feed.time() == time(12):
+        # The UN feed's noon placeholder identifies a calendar date. Remove it
+        # from the instant fallback used by the writer, screener and age bucket.
+        result.pop("feed_published_at")
+        result.update(feed_date=feed.date().isoformat(), feed_precision="day")
+        if article:
+            basis = "unnews_article"
+        else:
+            basis = "unnews_date"
+            result.pop("article_published_at", None)
+            result.update(article_date=(_article_day(row) or feed.date()).isoformat(), published_precision="day")
+    elif source == "deepmind" and article:
+        basis = "deepmind_article"
+        result["discovery_published_at"] = row["feed_published_at"]
+    else:
+        return result
+    result["publication_basis"] = basis
+    fields = ("article_published_at", "feed_published_at", "visible_published_at",
+              "article_date", "published_precision", "fetched_at")
+    result["publication_original"] = {k: row[k] for k in fields if k in row}
+    return result
+
+
+def timing(row, cutoff):
+    """Keep the article clock authoritative, even when another clock disagrees."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("cutoff must include a time zone")
+    end = cutoff.astimezone(timezone.utc)
+    article = _instant(row.get("article_published_at"))
+    feed = _instant(row.get("feed_published_at"))
+    fetched = _instant(row.get("fetched_at"))
+    published = article or feed
+    flags = []
+    delta = (article - feed).total_seconds() if article and feed else None
+    # A feed can legitimately lag a release. Flag hour-scale gaps for review.
+    if delta is not None and abs(delta) >= 3600:
+        flags.append("article_feed_mismatch")
+    if row.get("publication_basis") == "brasil_unverified":
+        flags.append("brasil_unverified")
+    if fetched and published and published > fetched:
+        flags.append("publication_after_fetch")
+    if fetched and fetched > end:
+        flags.append("fetched_after_cutoff")
+    if published:
+        hours = (end - published).total_seconds() / 3600
+        bucket = ("future" if hours <= 0 else "under_12h" if hours < 12 else
+                  "12_to_24h" if hours < 24 else "over_24h")
+    else:
+        bucket = "date_only" if _article_day(row) else "unknown"
+
+    def local(stamp):
+        return stamp.astimezone(cutoff.tzinfo).isoformat() if stamp else None
+
+    info = dict(published_local=local(published), fetched_local=local(fetched),
+                age_bucket=bucket, time_flags=flags, article_feed_delta_seconds=delta)
+    if row.get("publication_basis") == "deepmind_article":
+        info["discovery_local"] = local(feed)
+    return info
+
+
+def age_bucket(row, cutoff):
+    return timing(row, cutoff)["age_bucket"]
+
+
+def _time_reason(row, info):
+    bucket = info["age_bucket"]
+    basis = row.get("publication_basis")
+    if info["published_local"]:
+        label = "原文时间" if _instant(row.get("article_published_at")) else "订阅时间"
+        if basis in ("brasil_feed_before_fetch", "brasil_visible_feed"):
+            label = "订阅时间"
+        elif basis == "deepmind_article":
+            label = "正式发布时间"
+        age = {"under_12h": "不足12小时", "12_to_24h": "12至24小时", "over_24h": "已满24小时"}
+        parts = [f"{label}换算至截稿地为 {info['published_local']}", age[bucket]]
+    elif bucket == "date_only":
+        parts = [f"原站日期 {row['article_date']}（仅日期）"]
+    else:
+        parts = ["发布日期待核"]
+    if basis == "brasil_visible_feed":
+        parts.append("网页显示时刻与同条订阅相符")
+    elif basis == "brasil_feed_before_fetch":
+        parts.append("网页元数据比订阅晚3小时且晚于抓取，按同条订阅计")
+    elif basis == "brasil_unverified":
+        parts.append("网页与订阅时刻未能交叉确认，待核")
+    elif basis in ("unnews_date", "unnews_article"):
+        parts.append(f"订阅仅作日期参考 {row['feed_date']}")
+    elif basis == "deepmind_article":
+        parts.append(f"订阅发现时间 {info['discovery_local']}")
+    if info["fetched_local"]:
+        parts.append(f"抓取时间 {info['fetched_local']}")
+    if "article_feed_mismatch" in info["time_flags"]:
+        parts.append(f"原文与订阅时间相差 {info['article_feed_delta_seconds'] / 3600:+g} 小时，待核")
+    if "publication_after_fetch" in info["time_flags"]:
+        parts.append("发布时间晚于抓取时间，待核")
+    return " · ".join(parts)
 
 
 def _targets(size):
@@ -371,57 +525,117 @@ def _spread(rows):
     return [row for _, row in sorted(slots, key=lambda pair: pair[0])]
 
 
+_ROUNDUP = re.compile(
+    r"^(?:【|\[)?(?:爱范儿|科技|新闻|每日|今日|周末)?(?:早报|晚报|晨报|日报|周报|早知道|新闻汇总)"
+    r"\s*(?:[\]|】:/·丨—-]|$)|"
+    r"^(?:daily|weekly|morning|evening|weekend|news|tech|ai)(?: news)? "
+    r"(?:round[ -]?up|digest|briefing|headlines|recap|wrap[ -]?up)\b|"
+    r"^(?:round[ -]?up|news in brief|the week in review|today['’]s top stories|top headlines)\s*[:|-]",
+    re.I)
+_HEISE_DAILY = re.compile(r"^(?:Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag)\s*:", re.I)
+
+
+def is_roundup(row):
+    """A digest may mention an event, but cannot represent one standalone story."""
+    if row.get("article_kind") in ("digest", "roundup", "newsletter"):
+        return True
+    for field in ("hot_label", "article_title"):
+        title = normalize("NFKC", (row.get(field) or "").strip())
+        if _ROUNDUP.search(title) or (row.get("source") == "heise" and _HEISE_DAILY.match(title)):
+            return True
+        if row.get("source") == "yna" and re.match(r"^kospi (?:200 )?closing price list\b", wire_headline(title)):
+            return True
+    return False
+
+
+def _normalized(text):
+    return normalize("NFKC", " ".join(text.split())).casefold()
+
+
+def _candidate(row, cutoff):
+    title = _normalized(row.get("hot_label") or "")
+    content = (row.get("content") or "").strip()
+    body = " ".join(content.split())
+    kind = row.get("article_kind", "article")
+    if (not row.get("source") or not title or len(body) < 150 or _normalized(body) == title
+            or not _url_key(row.get("hot_url")) or kind not in ("article", "abstract") or is_roundup(row)):
+        return None
+    info = timing(row, cutoff)
+    bucket = info["age_bucket"]
+    if bucket == "future" or "fetched_after_cutoff" in info["time_flags"]:
+        return None
+    if info["published_local"]:
+        day = datetime.fromisoformat(info["published_local"]).date()
+    else:
+        day = _article_day(row) or date.min
+        # Tomorrow can already have started in the publisher's calendar.
+        if day > cutoff.astimezone(timezone(timedelta(hours=14))).date():
+            return None
+        day = min(day, cutoff.date())
+
+    category, section = classify(row)
+    paragraphs = sum(bool(line.strip()) for line in content.splitlines())
+    credit = bool(row.get("article_credit"))
+    quality = min(paragraphs, 6) + min(len(body) // 500, 4) + int(credit)
+    evidence = "仅有摘要，限短讯" if kind == "abstract" else f"正文 {paragraphs} 段"
+    reason = " · ".join([_time_reason(row, info), evidence, "有署名" if credit else "署名待核"])
+    board_rank = row.get("board_rank")
+    if type(board_rank) is int and 1 <= board_rank <= 5:
+        quality += 1
+        reason += f" · 来源榜单第 {board_rank} 名"
+    region, country = geography(row)
+    card = dict(row, category=category, section=section, reason=reason, excerpt=content[:250],
+                region=region, country=country, **info)
+    # From here on region/country are the editable decision, including later
+    # continuity adjudications. Do not carry a second, stale event annotation.
+    card.pop("event_region", None)
+    card.pop("event_country", None)
+    if (publisher := _publisher_country(row)) is not None:
+        card["publisher_country"] = publisher
+
+    # Compare recent reporting across midnight. Give current date-only releases
+    # the same chance as today's news without assigning a publication hour.
+    days = (cutoff.date() - day).days
+    tier = {"under_12h": 0, "12_to_24h": 1, "over_24h": max(2, days)}.get(bucket, days)
+    rank = (tier, kind == "abstract", -quality, -day.toordinal(), row["hot_url"],
+            str(row.get("event_key") or ""), title, body)
+    return rank, card
+
+
+def make_card(row, cutoff):
+    """Build one eligible card. The caller assigns its ID and checks history and duplicates."""
+    candidate = _candidate(row, cutoff)
+    return candidate[1] if candidate else None
+
+
 def prepare(rows, *, cutoff: datetime, previous=(), limit=120) -> list[dict]:
     """Rank the supplied collection window, reserving a quarter for less frequent sources."""
     if cutoff.utcoffset() is None:
         raise ValueError("cutoff must include a time zone")
     if limit < 0:
         raise ValueError("limit must be nonnegative")
-    seen_urls = {event_key(ref) for ref in previous}
+    seen_urls = {key for ref in previous for key in event_keys(ref)}
     ranked = []
     for row in rows:
-        key = event_key(row)
-        source = row.get("source")
-        title = normalize("NFKC", " ".join((row.get("hot_label") or "").split())).casefold()
-        content = (row.get("content") or "").strip()
-        body = " ".join(content.split())
-        kind = row.get("article_kind", "article")
-        if (not key[0] or key in seen_urls or not source or not title or len(body) < 150
-                or body.casefold() == title or kind not in ("article", "abstract")):
+        if not seen_urls.isdisjoint(event_keys(row)):
             continue
-        publication = _publication(row, cutoff)
-        if not publication:
-            continue
-        day, timing = publication
-        category, section = classify(row)
-        paragraphs = sum(bool(line.strip()) for line in content.splitlines())
-        credit = bool(row.get("article_credit"))
-        quality = min(paragraphs, 6) + min(len(body) // 500, 4) + int(credit)
-        evidence = "仅有摘要，限短讯" if kind == "abstract" else f"正文 {paragraphs} 段"
-        reason = " · ".join([timing, evidence, "有署名" if credit else "署名待核"])
-        board_rank = row.get("board_rank")
-        if type(board_rank) is int and 1 <= board_rank <= 5:
-            quality += 1
-            reason += f" · 来源榜单第 {board_rank} 名"
-        region, country = geography(row)
-        card = dict(row, category=category, section=section, reason=reason, excerpt=content[:250],
-                    region=region, country=country)
-        rank = (-day.toordinal(), kind == "abstract", -quality, row["hot_url"], key[1], title, body)
-        ranked.append((rank, card))
+        if candidate := _candidate(row, cutoff):
+            ranked.append(candidate)
 
     pool, seen_titles, seen_bodies = [], set(), set()
     ranked.sort(key=lambda item: item[0])
     for card in _latest_wire_versions(card for _, card in ranked):
-        key = event_key(card)
-        title = normalize("NFKC", " ".join(card["hot_label"].split())).casefold()
-        body = " ".join(card["content"].split())
+        keys = event_keys(card)
+        event = str(card.get("event_key") or "")
+        title = _normalized(card["hot_label"])
+        body = _normalized(card["content"])
         # Avoid collapsing unrelated, generically titled releases such as "Daily brief".
-        match_title = card["source"] != "yna" and len(title) >= 12 and (title, key[1]) in seen_titles
-        if key in seen_urls or match_title or (body, key[1]) in seen_bodies:
+        match_title = card["source"] != "yna" and len(title) >= 12 and (title, event) in seen_titles
+        if not seen_urls.isdisjoint(keys) or match_title or (body, event) in seen_bodies:
             continue
-        seen_urls.add(key)
-        seen_titles.add((title, key[1]))
-        seen_bodies.add((body, key[1]))
+        seen_urls.update(keys)
+        seen_titles.add((title, event))
+        seen_bodies.add((body, event))
         pool.append(dict(card, id=len(pool) + 1))
 
     max_abstracts = ceil(limit / 10)
@@ -471,12 +685,27 @@ def _latest_wire_versions(ordered):
     return chosen
 
 
-def plan(candidates, recommended, *, count=30, reserves=10) -> tuple[list[dict], list[dict]]:
+_TECHNICAL_CONFLICT = re.compile(
+    r'\b(?:air defen[cs]e system|missile (?:battery|launcher|defen[cs]e)|exploitability|'
+    r'exploit development|(?:cyberattack|attack technique|exploit)s? (?:is |are )?(?:targeting|against) '
+    r'(?:coding|AI|software) agents?|weapon systems?|combat tactics)\b'
+    r'|导弹发射|武器操作|漏洞利用方法', re.I)
+
+
+def unsuitable(row):
+    """Apply the desk's exclusions to rule backfills and supplementary material as well."""
+    return is_roundup(row) or bool(_TECHNICAL_CONFLICT.search(
+        row.get('hot_label', '') + ' ' + row.get('excerpt', '')[:250]))
+
+
+def plan(candidates, recommended, *, count=30, reserves=10, classic=False) -> tuple[list[dict], list[dict]]:
     """Validate model IDs, backfill in rule order, and return disjoint main and reserve lists."""
     if count < 0 or reserves < 0:
         raise ValueError("count and reserves must be nonnegative")
     by_id = {}
     for row in candidates:
+        if not classic and unsuitable(row):
+            continue
         region, country = geography(row)
         by_id[row["id"]] = dict(row, region=region, country=country)
     ordered = []

@@ -70,6 +70,18 @@ class PipelineTest(TestCase):
         with self.assertRaisesRegex(Incomplete, 'no saved'):
             self.run_issue(client=cache_only, brief='another-model')
 
+    def test_time_review_reports_only_included_stories(self):
+        for row in self.rows:
+            row.update(article_published_at='2026-12-14T14:30:00Z', feed_published_at='2026-12-14T11:30:00Z',
+                       fetched_at='2026-12-14T12:00:00Z')
+        report = self.run_issue(client=answer)
+        self.assertEqual(report['timing']['publication_after_fetch'], 3)
+        review = report['quality']['time_review']
+        self.assertEqual([item['id'] for item in review], report['included'])
+        self.assertEqual(len(review), 2)
+        self.assertEqual(review[0]['article_feed_delta_seconds'], 10800)
+        self.assertIn('publication_after_fetch', review[0]['time_flags'])
+
     def test_chooser_failure_falls_back(self):
         for failure in (gateway.ModelError('timeout'), {'model': 'x', 'data': {'ids': [False, 0, 999]}}):
             plan = self.run_issue(client=Mock(side_effect=[failure]), select_only=True)

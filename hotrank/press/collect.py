@@ -210,6 +210,8 @@ def main():
     mode.add_argument("--feed", action="append", help="Use only these feeds (repeatable)")
     mode.add_argument("--source", action="append", help="Internal API source key (repeatable)")
     mode.add_argument("--snapshot-id", type=UUID, help="Export a frozen API snapshot without a new job")
+    parser.add_argument("--include-datasets", action="store_true",
+                        help="Include dated supplementary data from hotToday, never as standalone news")
     parser.add_argument("--mode", choices=("if_stale", "cached", "force"))
     parser.add_argument("--scope", choices=("window", "collection"))
     parser.add_argument("--max-age-seconds", type=int, default=900)
@@ -229,7 +231,7 @@ def main():
             _write_atomic(args.output.with_suffix(".report.json"), [json.dumps(report, indent=2) + "\n"])
         print(json.dumps(report))
         return 0 if report["written"] else 1
-    if args.source or args.snapshot_id or args.mode or args.scope or args.max_age_seconds != 900:
+    if args.source or args.snapshot_id or args.mode or args.scope or args.include_datasets or args.max_age_seconds != 900:
         parser.error("These options require HOTDAY_API_URL and HOTDAY_WRITE_TOKEN")
     if args.feed and set(args.feed) - CHANNELS.keys():
         parser.error("Unknown feed channel")

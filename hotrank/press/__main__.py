@@ -31,9 +31,13 @@ def main():
     prior.add_argument('--previous', type=Path, action='append', default=[],
                         help='可重复传入近几期 issue.json，旧 URL 数组只做链接去重')
     parser.add_argument('--edit', type=Path, help='人工选题、校样与插图清单')
-    parser.add_argument('--count', type=int, default=30)
-    parser.add_argument('--reserves', type=int, default=10)
-    parser.add_argument('--limit', type=int, default=120)
+    parser.add_argument('--newsroom', action='store_true',
+                        help='启用早晚刊分工、全量资料回查和选题故障回退，默认 180 选 32，候补 12')
+    parser.add_argument('--magazine', action='store_true',
+                        help='启用新版选题、时间核对、文风审读和独立末篇，包含 --newsroom')
+    parser.add_argument('--count', type=int)
+    parser.add_argument('--reserves', type=int)
+    parser.add_argument('--limit', type=int)
     parser.add_argument('--workers', type=int, default=3)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--live', action='store_true', help='允许请求模型，可能计费')
@@ -52,15 +56,26 @@ def main():
         paths = (continuity.published(args.archive, args.number, args.cutoff.date())
                  if args.archive else args.previous)
         previous, recent = continuity.history(paths)
+        desk = args.newsroom or args.magazine
+        count, reserves, limit = (32, 12, 180) if desk else (30, 10, 120)
+        options = {}
+        if desk:
+            if args.magazine:
+                options['magazine'] = True
+            options.update(full_window=True, reviewer=os.getenv('PRESS_REVIEWER', 'gpt-6.2-sol'),
+                           routine=os.getenv('PRESS_ROUTINE', 'gpt-6-luna'),
+                           fallback=os.getenv('PRESS_CHOOSER_FALLBACK', 'gpt-6-luna'))
         result = produce(rows, args.output, illustrator=illustrator, image_model=os.getenv('PRESS_IMAGE_MODEL'),
                          cutoff=args.cutoff, slot=args.slot, number=args.number,
                          previous=previous, recent=recent, edit=read(args.edit) if args.edit else {},
-                         count=args.count, reserves=args.reserves, limit=args.limit, workers=args.workers,
+                         count=count if args.count is None else args.count,
+                         reserves=reserves if args.reserves is None else args.reserves,
+                         limit=limit if args.limit is None else args.limit, workers=args.workers,
                          client=client, recommend=not args.rules_only, select_only=args.select_only,
                          draft_only=args.draft_only,
-                         chooser=os.getenv('PRESS_CHOOSER', 'gpt-6-luna'),
+                         chooser=os.getenv('PRESS_CHOOSER', 'models/gemini-3.8-flash' if desk else 'gpt-6-luna'),
                          writer=os.getenv('PRESS_WRITER', 'gpt-6.2-sol'),
-                         brief=os.getenv('PRESS_BRIEF', 'gpt-6-luna'))
+                         brief=os.getenv('PRESS_BRIEF', 'gpt-6-luna'), **options)
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         parser.exit(1, f'出版未完成，{exc}\n')
     print(json.dumps(result, ensure_ascii=False))

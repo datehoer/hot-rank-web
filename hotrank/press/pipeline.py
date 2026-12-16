@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import art, charts, continuity, copydesk, editorial, gateway, layout, packets as grouping
+from . import art, charts, closing, continuity, copydesk, editorial, gateway, layout, packets as grouping, research
 from .records import checkpoint, fingerprint, read, write
 
 
@@ -66,12 +66,16 @@ def quality(articles, checks, cards, cutoff):
     publishers, sections, topics = Counter(), Counter(), Counter()
     published_rows = 0
     freshness = Counter()
+    time_review = []
     cited = Counter()
     for story in articles:
         row = lookup[story['id']]
         publishers[row['source']] += 1
         cited.update(src['name'] for src in story['sources'])
-        freshness[editorial.age_bucket(row, cutoff)] += 1
+        clock = editorial.timing(row, cutoff)
+        freshness[clock['age_bucket']] += 1
+        if clock['time_flags']:
+            time_review.append(dict(id=story['id'], source=row['source'], **clock))
         topics[row['category']] += 1
         sections[story['section']] += 1
         first = checks[story['id']]['chart_initial']
@@ -84,6 +88,7 @@ def quality(articles, checks, cards, cutoff):
                 candidate_publishers=dict(Counter(c['source'] for c in cards)),
                 candidate_topics=dict(Counter(c['category'] for c in cards)),
                 primary_publishers=dict(publishers), cited_publishers=dict(cited), age=dict(freshness),
+                time_review=time_review,
                 multiple_offered=sum(len(a['packet']) > 1 for a in articles),
                 multiple_cited=sum(len(a['sources']) > 1 for a in articles),
                 number_groups_found=sum(bool(checks[a['id']].get('number_groups')) for a in articles),
@@ -94,16 +99,16 @@ def quality(articles, checks, cards, cutoff):
                             initial_status=dict(initial), final_status=dict(final)))
 
 
-def _draft(folder, rows, feature, writer, brief, client, edits, cutoff, *, legacy=False):
+def _draft(folder, rows, feature, writer, brief, client, edits, cutoff, *, legacy=False, classic=False):
     key = str(rows[0]['id'])
-    job = copydesk.writing(rows, feature, writer, brief, cutoff=cutoff, legacy=legacy)
+    job = copydesk.writing(rows, feature, writer, brief, cutoff=cutoff, legacy=legacy, classic=classic)
     try:
         response = checkpoint(folder, job, client)
     except gateway.ModelError as exc:
         return None, None, str(exc)
     data = edits.get(key, response['data'])
     try:
-        story = copydesk.checked_story(rows, data)
+        story = copydesk.checked_story(rows, data, classic=classic)
     except ValueError as exc:
         if key in edits:
             raise ValueError(f'invalid correction for {key}: {exc}') from exc
@@ -112,11 +117,13 @@ def _draft(folder, rows, feature, writer, brief, client, edits, cutoff, *, legac
     return story, response, None
 
 
-def _proof(folder, rows, story, *, cutoff, previous, feature, writer, brief, client, fixed):
+def _proof(folder, rows, story, *, cutoff, previous, feature, writer, brief, client, fixed, classic=False):
     """One paid revision at most. Only deterministic checks decide what is kept."""
-    material = copydesk.evidence(rows)
+    material = copydesk.evidence(rows, classic=classic)
 
     def inspect(candidate):
+        if rows[0].get('_desk_v3'):
+            return copydesk.findings(candidate, material, cutoff.date(), previous, desk_v3=True)
         return copydesk.findings(candidate, material, cutoff.date(), previous)
 
     before = inspect(story)
@@ -132,18 +139,18 @@ def _proof(folder, rows, story, *, cutoff, previous, feature, writer, brief, cli
         return story, None, audit
     if not any(rank(before)):
         return story, None, audit
-    job = copydesk.revision(rows, feature, writer, brief, cutoff, story, before)
+    job = copydesk.revision(rows, feature, writer, brief, cutoff, story, before, classic=classic)
     legacy = False
     # A saved, full-response revision remains usable by the offline audit command.
     if not (folder / 'responses' / (fingerprint(job) + '.json')).exists():
-        old = copydesk.revision(rows, feature, writer, brief, cutoff, story, before, legacy=True)
+        old = copydesk.revision(rows, feature, writer, brief, cutoff, story, before, legacy=True, classic=classic)
         if (folder / 'responses' / (fingerprint(old) + '.json')).exists():
             job, legacy = old, True
     result = None
     try:
         result = checkpoint(folder, job, client)
         raw = result['data'] if legacy else copydesk.merge_revision(story, before, result['data'])
-        revised = copydesk.checked_story(rows, raw)
+        revised = copydesk.checked_story(rows, raw, classic=classic)
         revised['packet'] = story['packet']
         for field in ('image', 'deck', 'region', 'country'):
             if field in story:
@@ -164,7 +171,7 @@ def _proof(folder, rows, story, *, cutoff, previous, feature, writer, brief, cli
                 for field in ('paragraphs', 'refs'):
                     revised[field][index] = story[field][index]
         used = {material[j-1]['source'] for refs in revised['refs'] for j in refs}
-        if [copydesk.source(rows[i]) for i in sorted(used)] != story['sources']:
+        if [copydesk.source(rows[i], classic=classic) for i in sorted(used)] != story['sources']:
             raise ValueError('source set changed after restoring unaffected paragraphs')
         if (len(set(revised['paragraphs'])) != len(revised['paragraphs'])
                 or len(''.join(revised['paragraphs'])) < 90):
@@ -218,7 +225,8 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
             count=30, reserves=10, limit=120, workers=3, client=None, recommend=True,
             chooser='gpt-6-luna', writer='gpt-6.2-sol', brief='gpt-6-luna',
             edit=None, select_only=False, draft_only=False, renderer=layout.render,
-            illustrator=None, image_model=None):
+            illustrator=None, image_model=None, reviewer=None, fallback=None,
+            full_window=False, routine=None, magazine=False):
     """Plan offline by default. A saved response is reusable only for an identical request."""
     if slot not in ('morning', 'evening') or not number.isascii() or not number.isdigit():
         raise ValueError('use a morning or evening slot and numeric issue number')
@@ -231,15 +239,43 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
     # Event references round-trip through JSON as [URL, event ID]. Keep old URL lists unchanged.
     previous = sorted({tuple(ref) if isinstance(ref, list) else ref for ref in previous},
                       key=lambda ref: (ref, "") if isinstance(ref, str) else ref)
-    cards = editorial.prepare(rows, cutoff=cutoff, previous=previous, limit=limit)
+    manifest = folder / 'snapshot.json'
+    saved = read(manifest) if manifest.exists() else None
+    classic = saved is not None and 'newsroom' not in saved
+    rows = list(rows)
+    if magazine:
+        if classic or not full_window:
+            raise ValueError('magazine requires a new full-window issue')
+        rows = [editorial.resolve_publication(row) for row in rows]
+    if classic:
+        # Historical scoring and prompts must never be re-created using today's rules.
+        cards = read(folder / 'candidates.json')
+        keys = ('source', 'hot_url', 'event_key', 'hot_label', 'content', 'article_published_at',
+                'feed_published_at', 'article_date')
+        originals = {tuple(r.get(k) for k in keys) for r in rows}
+        if any(tuple(c.get(k) for k in keys) not in originals for c in cards):
+            raise ValueError('snapshot source changed. Use a new output directory')
+        if full_window or reviewer or fallback or routine:
+            raise ValueError('new editing options require a new output directory')
+    else:
+        cards = editorial.prepare(rows, cutoff=cutoff, previous=previous, limit=limit)
+        if magazine and cards:
+            cards.extend(closing.expand(rows, cards, cutoff, previous, limit=min(20, 240-limit)))
     if not cards:
         raise Incomplete('no usable candidates')
     issue = dict(date=cutoff.date().isoformat(), slot=slot, number=number)
+    if magazine:
+        issue['variant'] = '主编版' if edit else '自动版'
+        if saved is None or saved.get('typography') == 'compact':
+            issue['typography'] = 'compact'
     freeze = dict(**issue, cutoff=cutoff.isoformat(), candidates=fingerprint(cards))
+    freeze.pop('variant', None)
+    if not classic:
+        freeze['newsroom'] = 3 if magazine else 2
+        if full_window:
+            freeze['window'] = fingerprint(rows)
     if recent or previous:
         freeze['history'] = fingerprint([previous, recent])
-    manifest = folder / 'snapshot.json'
-    saved = read(manifest) if manifest.exists() else None
     # Replaying an older issue must not introduce a new paid decision or change its shortlist.
     if recent and (saved is None or saved.get('pair_review')):
         freeze['pair_review'] = True
@@ -259,17 +295,53 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
     responses, recommended, failures = [], [], {}
     audit, excluded, confirmed, reconsidered = [], set(), set(), {}
     companions, pairing = {}, []
+    retired, fresh = set(), []
     eligible = cards
-    rules, _ = editorial.plan(cards, [], count=count, reserves=reserves)
+    rules, _ = editorial.plan(cards, [], count=count, reserves=reserves, classic=classic)
+    routes = {}
+    reviewer = reviewer or chooser
+
+    def desk(job):
+        """Remember a successful alternative so replay never attempts the failed primary."""
+        if not fallback or fallback == chooser or job['model'] != chooser:
+            return checkpoint(folder, job, client)
+        route = fingerprint([job, fallback])
+        marker = folder / 'fallbacks' / (route + '.json')
+        if marker.exists():
+            note = read(marker)
+        else:
+            try:
+                return checkpoint(folder, job, client)
+            except gateway.ModelError as exc:
+                note = dict(model=chooser, fallback=fallback, error=str(exc))
+        reply = checkpoint(folder, dict(job, model=fallback), client)
+        if not marker.exists():
+            write(marker, note)
+        routes[route] = note
+        return reply
+
+    def review(batch):
+        try:
+            job = grouping.compare(batch, reviewer, classic=classic)
+            result = desk(job)
+            responses.append(result)
+            payload = result.get('data')
+            if not isinstance(payload, dict) or not isinstance(payload.get('comparisons'), list):
+                raise gateway.ModelError('invalid companion review')
+            return payload['comparisons']
+        except gateway.ModelError as exc:
+            failures[f"companions-{batch[0][0]['id']}"] = str(exc)
+            return []
+
     if client and recommend:
         if recent:
             eligible = []
 
             def screen(offset):
                 batch = cards[offset:offset + 40]
-                job = continuity.screen(batch, recent, chooser)
+                job = continuity.screen(batch, recent, chooser, classic=classic)
                 try:
-                    return batch, checkpoint(folder, job, client), None
+                    return batch, desk(job), None
                 except gateway.ModelError as exc:
                     return batch, None, str(exc)
 
@@ -291,7 +363,7 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
                 for offset in range(0, len(pairs), 24):
                     batch = pairs[offset:offset + 24]
                     try:
-                        response = checkpoint(folder, continuity.pair_review(batch, chooser), client)
+                        response = desk(continuity.pair_review(batch, reviewer))
                         responses.append(response)
                         reconsidered.update(continuity.distinct(batch, response['data']))
                     except gateway.ModelError as exc:
@@ -309,23 +381,11 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
                  and c.get('article_kind') != 'abstract']
         if freeze.get('event_packets') and not edit and len({c['source'] for c in fresh}) > 1:
             try:
-                response = checkpoint(folder, grouping.suggest(fresh, chooser), client)
+                response = desk(grouping.suggest(fresh, chooser))
                 responses.append(response)
                 data = response.get('data')
                 if not isinstance(data, dict) or not isinstance(data.get('companions'), list):
                     raise gateway.ModelError('invalid companion proposals')
-
-                def review(batch):
-                    try:
-                        result = checkpoint(folder, grouping.compare(batch, chooser), client)
-                        responses.append(result)
-                        payload = result.get('data')
-                        if not isinstance(payload, dict) or not isinstance(payload.get('comparisons'), list):
-                            raise gateway.ModelError('invalid companion review')
-                        return payload['comparisons']
-                    except gateway.ModelError as exc:
-                        failures[f"companions-{batch[0][0]['id']}"] = str(exc)
-                        return []
 
                 kept, companions, pairing = grouping.group(fresh, data['companions'], review)
                 by_id = {c['id']: c for c in kept}
@@ -335,9 +395,9 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
                 failures['companions'] = str(exc)
         keys = set(_ids(eligible))
         job = copydesk.selection(eligible, min(count + reserves, len(eligible)), chooser, recent=recent,
-                                 group=bool(freeze.get('event_packets')))
+                                 group=bool(freeze.get('event_packets')), classic=classic)
         try:
-            response = checkpoint(folder, job, client)
+            response = desk(job)
             responses.append(response)
             value = response['data']
             ids = value.get('ids') if isinstance(value, dict) else None
@@ -356,12 +416,90 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
         eligible = [c for c in eligible if c['id'] not in excluded]
         if not eligible:
             raise Incomplete('no eligible stories after duplicate review')
-    main, reserve = editorial.plan(eligible, recommended, count=count, reserves=reserves)
+    if not classic:
+        held = {r['id'] for r in eligible if editorial.unsuitable(r)}
+        excluded.update(held)
+        eligible = [r for r in eligible if r['id'] not in held]
+        if not eligible:
+            raise Incomplete('no eligible standalone stories')
+    ordering = recommended
+    if full_window:
+        # Keep valuable older research available, behind time-sensitive recommendations.
+        # A substantiated follow-up or a date-only release need not be displaced.
+        older = {c['id'] for c in eligible if c['age_bucket'] == 'over_24h' and not c.get('development')}
+        ordering = sorted(recommended, key=older.__contains__)
+    news = [c for c in eligible if not (magazine and c.get('closing_pool'))]
+    main, reserve = editorial.plan(news, ordering, count=count, reserves=reserves, classic=classic)
+    closing_id, closing_ids = None, []
+    if magazine and count > 1:
+        options = closing.shortlist(eligible)
+        if edit:
+            order = edit.get('order') or _ids(main)
+            closing_id = edit.get('closing')
+            if closing_id is not None and (not order or order[-1] != closing_id):
+                raise ValueError('closing story must be last in the editorial order')
+        else:
+            if options and client and recommend:
+                try:
+                    answer = desk(closing.job(options, chooser))
+                    responses.append(answer)
+                    ids = answer.get('data', {}).get('ids')
+                    if isinstance(ids, list):
+                        closing_ids = [i for i in ids if type(i) is int and i in _ids(options)]
+                except gateway.ModelError as exc:
+                    failures['closing'] = str(exc)
+            elif not recommend or client is None:
+                closing_ids = _ids(options)[:3]
+            main, reserve, closing_id = closing.place(main, reserve, options, closing_ids, count, reserves)
     packets, extra = _indexed(eligible, edit, main, reserve)
     for packet in packets + extra:
         packet.extend(companions.get(packet[0]['id'], []))
+    supplementary, lookups = [], []
+    if full_window and client and recommend and not edit:
+        # Rescue documents cut by the 180-card limit, never a card rejected upstream.
+        bundles = [b for b in packets + extra if b[0]['id'] not in reconsidered]
+        pool_ids = set(_ids(cards)) if magazine else set()
+        if magazine:
+            assigned = {c['id'] for packet in packets + extra for c in packet}
+            available = set(_ids(fresh)) - retired - assigned
+            pairs = research.propose_v3(rows, cards, bundles, cutoff, previous, allowed_ids=available)
+        else:
+            pairs = research.propose(rows, cards, bundles, cutoff, previous)
+        if pairs and recent:
+            outside = [b for _, b in pairs if b.get('article_kind') != 'dataset' and b['id'] not in pool_ids]
+            passed = set(pool_ids)
+            if outside:
+                try:
+                    reply = desk(continuity.screen(outside, recent, chooser))
+                    responses.append(reply)
+                    cleared, _ = continuity.adjudicate(outside, recent, reply.get('data'))
+                    passed.update(c['id'] for c in cleared if not c.get('development'))
+                except gateway.ModelError as exc:
+                    failures['window-history'] = str(exc)
+            allowed = []
+            for lead, other in pairs:
+                if other['id'] in passed or other.get('article_kind') == 'dataset':
+                    allowed.append((lead, other))
+                else:
+                    lookups.append(dict(lead=lead['id'], other=other['id'], status='not_cleared'))
+            pairs = allowed
+        if magazine:
+            attached, decisions = research.combine(bundles, pairs, review, pool_ids=pool_ids)
+            supplementary = [c for c in attached if c['id'] not in pool_ids]
+        else:
+            supplementary, decisions = research.combine(bundles, pairs, review)
+        lookups.extend(decisions)
     selection = dict(rules=_ids(rules), recommended=recommended, selected=_ids(main), reserves=_ids(reserve),
                      packets=[_ids(r) for r in packets], failures=failures.copy())
+    if magazine:
+        selection['closing'] = dict(id=closing_id, recommended=closing_ids, considered=_ids(options) if count > 1 else [])
+        selection['publication_basis'] = dict(Counter(r['publication_basis'] for r in rows if r.get('publication_basis')))
+        for packet in packets + extra:
+            packet[0] = dict(packet[0], _desk_v3=True)
+            if freeze.get('typography') == 'compact':
+                packet[0]['_reader_copy'] = True
+            if packet[0]['id'] == closing_id:
+                packet[0].update(_closing=True, section='最后一页')
     if freeze.get('event_packets'):
         selection.update(companions=pairing, reserve_packets=[_ids(r) for r in extra],
                          excluded=sorted(excluded))
@@ -374,6 +512,11 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
     if client is None:
         write(folder / 'rules.json', selection)
         return selection
+    if not classic:
+        write(folder / 'supplements.json', supplementary)
+        selection['research'] = lookups
+        selection['fallbacks'] = [routes[k] for k in sorted(routes)]
+        selection['timing'] = dict(Counter(flag for c in cards for flag in c['time_flags']))
     selection['usage'] = _counts(responses)
     write(folder / 'selection.json', selection)
     if select_only:
@@ -397,12 +540,27 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
                       charts=dict(Counter(s.get('chart_check', 'none') for s in articles)),
                       quality=quality(articles, checks, cards, cutoff),
                       failures=failures, usage=_counts(responses), layout=stats)
+        if not classic:
+            report['supplements'] = len(supplementary)
+            report['supplements_cited'] = sum(
+                1 for item in articles for src in item['sources']
+                if any(copydesk.source(c) == src for c in supplementary))
+            report['fallbacks'] = selection['fallbacks']
+            report['timing'] = selection['timing']
         write(folder / 'report.json', report)
         return report
 
+    def authors(packet):
+        important = (packet is packets[0] or packet[0].get('_closing') or len(packet) > 1 or packet[0].get('tables')
+                     or packet[0].get('development') or packet[0].get('content_status') in
+                     ('preprint', 'accepted_manuscript') or len(packet[0]['content']) > 6500)
+        if routine and important:
+            return writer, writer
+        return routine or writer, brief
+
     def take(packet):
-        return _draft(folder, packet, packet is packets[0], writer, brief, client, edits, cutoff,
-                      legacy=not freeze.get('event_packets'))
+        return _draft(folder, packet, packet is packets[0], *authors(packet), client, edits, cutoff,
+                      legacy=not freeze.get('event_packets'), classic=classic)
 
     def accept(packet, result):
         story, response, error = result
@@ -413,18 +571,19 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
             failures[key] = error
             return
         story, revision, audit = _proof(folder, packet, story, cutoff=cutoff, previous=articles,
-                                        feature=packet is packets[0], writer=writer, brief=brief,
-                                        client=client, fixed=key in edits)
+                                        feature=packet is packets[0], writer=authors(packet)[0],
+                                        brief=authors(packet)[1], client=client, fixed=key in edits,
+                                        classic=classic)
         checks[key] = audit
         if freeze.get('event_packets'):
-            audit['number_groups'] = charts.hints(copydesk.evidence(packet))
+            audit['number_groups'] = charts.hints(copydesk.evidence(packet, classic=classic))
             audit['offered_sources'] = len(packet)
         if revision:
             responses.append(revision)
         if story is None:
             failures[key] = 'unresolved evidence or timing conflict'
         else:
-            audit['chart_final'] = copydesk.finish_chart(story, packet)
+            audit['chart_final'] = copydesk.finish_chart(story, packet, classic=classic)
             story['region'], story['country'] = editorial.geography(packet[0])
             articles.append(story)
 
@@ -445,6 +604,11 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
 
     while len(articles) < len(packets) and extra:
         add_reserve()
+    if closing_id is not None:
+        if not any(s['id'] == str(closing_id) for s in articles):
+            save('blocked')
+            raise Incomplete('closing story failed evidence checks')
+        articles.sort(key=lambda s: s['id'] == str(closing_id))
     if not articles:
         save('blocked')
         raise Incomplete('no valid drafts. See report.json')
@@ -455,6 +619,8 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
     if illustrator:
         failures.update(art.illustrate_issue(folder, issue, articles, image_model, illustrator, workers=workers))
     while True:
+        if closing_id is not None:
+            articles.sort(key=lambda s: s['id'] == str(closing_id))
         issue['articles'] = articles
         proof = folder / 'draft.json'
         write(proof, issue)

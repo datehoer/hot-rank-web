@@ -2,6 +2,145 @@
 
 先采集一段时间内的新闻，再从同一批资料里选题、写稿、排 PDF。每期单独建一个目录。刊期只接受早刊和晚刊。程序不包含定时器、发信和部署。
 
+## 给早晚刊加插图和最后一页
+
+新刊用 `--magazine` 开启下文的编辑流程和四项更新。只想复印旧刊时，沿用建档时的开关、候选限制、模型和历史刊期。新版使用独立的快照版本，不能混入旧刊目录。
+
+- 在通过跨期检查的落选稿和当期全量资料里回查原始文件、数据及回应。已确认的新进展也能补查。匹配只产生线索，复核须有独立信息和原文依据。不得把同稿转载算成第二个消息源。
+- 保留原始时刻与判定依据。巴西通讯社须先核对页面、订阅和抓取时刻，冲突未解决时保留待核标记。联合国新闻订阅的正午占位只作日期，DeepMind 的发现时刻与文章时间分开保存。
+- 检查写给编辑的说明和多余转折。资料缺项通常仅提醒，必要的归属、样本限制和当事人的原话保留。直接混入正文的写稿指令进入返修。
+- 在常规新闻之外额外找最多 20 条生活或人文素材，总候选上限 240。合适的篇目进入「最后一页」，占原定篇数中的一篇。没有合适题材时不编故事。手工编排时可用 `edit.closing` 指定 `order` 最后一项的整数编号。
+
+图片仍需显式开启。沿用下文的 `archive`、`work` 和 `cutoff`，在新目录中运行以下命令。第二条命令才会收费。第三条只尝试用本地缓存复印。每期最多请求一张封面、两张内页图。出图失败时查 `run/artwork.json` 和 `run/report.json`，排版通过不保证三张图都已返回。
+
+~~~sh
+export PRESS_IMAGE_MODEL=gpt-image-2
+set -- --magazine --archive "$archive" --input "$work/sources.jsonl" \
+  --output "$work/run" --cutoff "$cutoff" --slot morning --number 008
+python -m hotrank.press "$@"
+python -m hotrank.press "$@" --live --illustrate
+python -m hotrank.press "$@" --replay --illustrate
+~~~
+
+## 用指定模型做一期主编版
+
+`python -m hotrank.press.chief` 从已经验收的自动版开始。它复用自动版的采集、筛选、证据和记者稿。之后的选题、改稿、美术和看样均由程序调用指定模型完成，运行时无须打开 Codex。它只在本地交付 PDF 和核验记录，没有发送、定时或发布步骤。
+
+将 `--base` 指向用 `--magazine` 出刊并已通过检查的自动版目录，`--input` 指向当时同一份 JSONL。必须保留自动版的快照、筛选、校对、来源及有用到的历史材料。封面需要合适的长稿，末篇需要有出处的故事。没有合格材料时会停下。排版依赖与自动版相同，查看图文校样还需 Poppler 的 `pdftoppm`。
+
+~~~sh
+set -- --base "$work/run" --input "$work/sources.jsonl" \
+  --newsroom "$work/shared-drafts" --output "$work/C1-Sol/run" \
+  --editor gpt-6.2-sol --variant 'C1 · Sol' --max-calls 22
+python -m hotrank.press.chief "$@" --live --plan-only
+python -m hotrank.press.chief "$@" --live
+python -m hotrank.press.chief "$@" --replay
+~~~
+
+前两条命令允许付费，第一条只向主编索取目录，完整出刊会复用目录。省略 `--live` 时只读已有模型回复，缓存缺失即停止。重放需要原版相同的字体、Chromium、Poppler 和排版版本，三张校样的任一像素改变都会产生新的看样请求。输出目录、自动版目录和补稿目录须彼此独立。做横向比较时可共用 `--newsroom`，每版改用新的 `--output`、`--editor` 和 `--variant`。同一缓存目录应由一个进程写入，多个版本依次运行可直接复用补稿。
+
+| 环节 | 由谁完成 | 范围和检查 |
+| --- | --- | --- |
+| 选题与栏目 | `--editor` 或 `PRESS_EDITOR_IN_CHIEF` | 读入围标题、媒体和时间标签。保留原篇数，至多换入 5 篇且不超过总篇数的四分之一。记录补位、重复编号和被淘汰的稿件 |
+| 补写和查重 | `--routine` 默认 gpt-6-luna，长稿或复杂稿交给 `--writer` 默认 gpt-6.2-sol，历史复核由 `--chooser` 默认 models/gemini-3.8-flash 完成 | 只补新选入的稿。程序回查原始资料，排除已被拒绝的配对。供补充用的数据表和同媒体材料不能单独当作独立印证 |
+| 全刊审读 | 同一主编模型 | 看到每篇标题和各段前 42 字，可给最多 12 篇普通稿改题或删段。封面、末篇和可选的一篇多来源稿另读编号原文及初稿，提供完整新稿，核对引用、数字和图表。若校验不通过，按 `--rounds` 决定是否再改，默认每篇最多两轮，用尽后保留底稿并记录原因 |
+| 插画 | 主编提出构图，`--image-model` 默认 gpt-image-2 负责绘制 | 按最终选定的三篇原始资料核实题材，分别生成封面、正文中段和末篇插画。图片缺失会停下。要省略绘图可在新目录第一次运行时设置 `--no-art` |
+| 终审 | 排版器、程序和同一主编模型 | 程序回读全刊文字、链接、图表和页码，主编查看封面、中段和末篇三张实际页面截图，给出意见。看样不会直接改动正文。设置 `--no-visual` 可略过截图和模型看样，保留排版及机器检查 |
+
+每次执行的 `--max-calls` 限制新请求数，覆盖文字和图片，默认 22 次。它不限制金额。模型或网关报错会中止，不自动换模型。再次显式加 `--live` 会补齐未缓存的请求，若上次响应不完整，仍可能被网关收费。对完成的每次执行，`calls/` 记录新请求及可用的请求编号和用量。单价随网关计费方案变化，请按实际账单核算。
+
+- `edition.pdf` 是排印样刊，`issue.json` 保留带出处的正文。只在本次运行成功且 `report.json` 的 `status` 为 `verified` 时使用。查看 `need_review` 和 `proof.json` 再决定是否发布。机械核验通过也可能有文字、事实或版面问题。
+- `plan.json` 是篇目排序、替换及栏目。`editor.json` 区分模型提案、实际采用、正文是否变化、保留底稿原因和补稿记者。`checks.json` 记录逐篇校对，`artwork.json` 保存画面和生成信息。看样意见只涉及提供的三张图。
+- `responses/` 与补稿目录保存可复印的模型回复。含原始新闻材料和请求信息的工作目录应留作本地审核，分享时单独复制成品。
+
+## 让同一位主编选图、删稿并重编末篇
+
+用 `hotrank.press.recut` 从已验收的 C 版定稿继续制作。程序从 C 版快照读取主编型号，无需人在对话中改稿。新刊若直接做精编版，可以在前一步制作 C 版时加 `--no-art --no-visual`，避免重复购买旧版三张图。已经出过的 C 版直接复用，保留原目录。
+
+~~~sh
+set -- --base "$work/C1-Sol/run" --output "$work/sol-recut" \
+  --image-budget 0.45 --pictures 6 --target-chars 18500 --max-drop 6 --control
+python -m hotrank.press.recut "$@" --live
+python -m hotrank.press.recut "$@" --replay
+~~~
+
+- 默认生成 D2 精编版。加 `--control` 同时生成 D1，全刊按原顺序保留 C 版标题、段落、图表及出处。两版共用一次绘图订单，每版单独排印、看样。输出目录须与 C 版分开。首次运行加 `--live` 才允许新付费请求，省略时只读回复缓存。保持选项和排版环境一致即可重放。
+- 新建 D2 用六步流程重写末篇，详见下节。可在 `shared/narrative.json` 查看每条提案、编评、最终选择、提纲、核实和试读意见。若未能通过，整刊沿用 C 版末篇，标记待复核。
+- 主编按各篇内容和可用额度决定图位、模型与构图。保留封面、原内页图位及末篇，余下的图放在主编选出的文章开头。末篇改写后，再审一次能供两个版本共用的末图。每张图按模型预留金额。默认每期绘图预算 0.45 美元，最多 6 张，`--pictures` 可设 3 至 9。预算不足时先减图位，无法覆盖必选位置就停止。所有图的预留之和须在限额内才会下单。默认值下，可供六图计划选择的 GPT Image 2、Banana 2.1 和 Banana Pro Preview 现分别预留 0.06、0.065 和 0.14 美元。008 试验时沿用原预留表 0.04、0.065 和 0.16 美元。
+- 金额限制针对**下单预估**。网关按实际用量收费，可能波动，未提供锁定成交价的接口。预算不含文字主编与看样。查看 `shared/finalart.json` 和 `shared/art-budget.json` 核对构图、订单及预留。对同一期复用同一输出目录，换目录会另开一份预算。下单后中断且没有收到可用回复时，程序拒绝重购该张，先核实网关账单并找回原响应。默认 `--max-calls 26` 同时限制本次文字与图像新请求总数。
+- 主编通读全稿，最多两轮提出撤稿与删段。默认目标约 18,500 个非空白正文字符，允许 18,000 至 19,300，最多撤 6 篇。封面、末篇、多来源稿不参加普通删改，配图稿不能撤。程序会拦截可能删掉限定、拆开引语、损失图表依据等建议。保留证据比凑足删稿数重要。篇幅不达标时会在 `D2/run/report.json` 标记待复核。真实页数以排版结果为准。查看 `shared/condense.json` 对照每项删改及拒绝原因。
+- 交付前看每版的 `run/report.json`、`run/proof.json` 和根目录 PDF。排版器回读目录、段落、出处与图表，并核对篇首图和首段同页。主编每次看至多三张实际 PDF 页，覆盖所有配图页。若设置 `--no-visual`，只执行排版和程序核验。程序不改线上定时任务，不投递。
+
+### 只试写最后一页
+
+从已验收的 C 版提取末篇的来源包。六步由同一模型分开请求，写作模型看不到旧稿。换模型时另用一个输出目录。示例只重放缓存，首次运行允许付费时加 `--live`。
+
+~~~sh
+python -m hotrank.press.recut --base "$C_RUN" --output "$STORY_RUN" \
+    --story-only --story-editor kimi-k3.1-pro --max-calls 12
+~~~
+
+1. 在编号原文里找三到五个切入点，各附一小段可以逐字核对的原文。
+2. 逐个说明看点和可删的细节，再从提案中选一条，写明理由。
+3. 决定手法、开头、转折和结尾，标明依据。
+4. 写一篇 300 至 550 字的故事，按段给出来源编号。提纲提供方向，不要求照抄句子。
+5. 对照原文检查标题与各段，逐处说明事实问题和改文。程序复查编号、长度、出处和数字。若修正后篇幅仍不合格，把问题交回写作步骤，再核一次。
+6. 试读只看标题和正文，复述故事，指出亮点和弱点，决定保留或返修。返修要重新写、核对和试读。
+
+单独试写不调用绘图、排版和全刊审读。通过后输出 `closing.json` 和 `narrative.json`。内容校验默认每步至多两次，写作到试读最多两轮。未通过的试写将 `closing.json` 记为 `null` 并以非零状态退出。网关失败和预算用尽会中断，不自动补买。再次运行复用已有的合格响应，`--max-calls` 限制本次进程的新请求数。相同模型的试读和事实编辑都可能漏错，刊发前仍应核对原文中的称谓、时间和因果。
+
+### 读者校样与旧刊重放
+
+新建的杂志版和模型主编版在 `issue.json` 记录 `"typography": "compact"`。正文左对齐，中英文之间加空格，逗号、分号转半角并在后面留空格。排版器保留中文句号、引号、问号和数字中的千分位，只在排印时转换。跨栏时优先让单词和数字整体移动，短尾段与出处尽量放在同一栏。缺少该字段的旧刊保留原样式，方便按原校样重放。
+
+末篇按快照中的 `story_style` 重放。无标记和版本 2 均保留各自的旧流程，版本 3 使用六步流程。遇到民调，先看各项回答能否重叠、分母是否相同，区分受访者的判断与实测发生率。缺少问卷或报道依据时不声称是多选题。
+
+## 用 Gemini 选题、GPT 写稿和复核
+
+加 `--newsroom` 试跑这套分工。默认从最多 180 条候选中选 32 篇，另留 12 篇候补。可以分别用 `--limit`、`--count` 和 `--reserves` 调整。不加这个开关时仍用原有的 GPT 配置和 120、30、10 的篇数设置。两个模式都要显式加 `--live` 才会访问模型并可能计费。
+
+下例适用于已经配置 hotToday 和模型网关的机器。先按下文配置 `HOTDAY_API_URL`、`HOTDAY_WRITE_TOKEN`、`PRESS_BASE_URL` 和 `PRESS_API_KEY`。采集使用现有资料，截稿时间取自本次快照。归档根目录可以是空目录，也可以含往期的 `*/run/issue.json` 和验收报告。制作下一期时另建目录，递增期号，晚刊用 `--slot evening`。
+
+~~~sh
+set -e
+archive="$HOME/HotDay"
+work="$archive/008-morning"
+mkdir -p "$work"
+python -m hotrank.press.collect --mode cached --limit 25 --include-datasets \
+  --output "$work/sources.jsonl"
+cutoff=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["cutoff"])' "$work/sources.report.json")
+set -- --newsroom --archive "$archive" --input "$work/sources.jsonl" \
+  --output "$work/run" --cutoff "$cutoff" --slot morning --number 008
+python -m hotrank.press "$@"
+python -m hotrank.press "$@" --live
+python -m hotrank.press.briefing --run "$work/run" --live --repair --repair-model gpt-6.2-sol
+~~~
+
+第一条编排命令只做规则初选。第二条生成 `run/edition.pdf`，也可以先加 `--select-only` 查看选题。第三条只读取验收通过的定稿，每 8 篇一批，每篇写一句话并附所据段号和文章来源。程序检查条数、顺序、段号、用词和数字。加 `--repair` 后，每批最多再请求一次，只处理有问题的句子。简报保存在 `run/briefing/index.md` 和 `run/briefing/digest.json`，不改动 PDF。
+
+| 工作 | 环境变量 | 试运行默认模型 |
+| --- | --- | --- |
+| 跨期初筛、排序和寻找同一事件 | `PRESS_CHOOSER` | `models/gemini-3.8-flash` |
+| 选题接口报错后的备用模型 | `PRESS_CHOOSER_FALLBACK` | `gpt-6-luna` |
+| 复核疑似重报、第二份材料及其引文 | `PRESS_REVIEWER` | `gpt-6.2-sol` |
+| 头条、长原文、多来源、有表格、后续进展和作者稿 | `PRESS_WRITER` | `gpt-6.2-sol` |
+| 常规稿、短稿与一句话简报 | `PRESS_ROUTINE`、`PRESS_BRIEF` | `gpt-6-luna` |
+
+同一分组可复用网关和密钥。Gemini 单独走另一地址时，同时配置 `PRESS_GEMINI_BASE_URL` 和 `PRESS_GEMINI_API_KEY`。每次选题接口报错最多改用一次备用模型，可能额外计费。将 `PRESS_CHOOSER_FALLBACK` 设为空字符串可以关闭。查看 `selection.json` 中的 `fallbacks` 和 `failures` 可了解实际执行情况。
+
+选题卡把媒体所在地和事件发生地分开。发表时间以原文为先，缺失时用订阅时间。两者相差至少一小时、发表晚于抓取都会标出，只有日期的材料单列。已知在截稿时刻或之后发表的稿件，以及截稿后才抓到的版本，均不参与选题。论文按实际读到的版本标出预印本或作者接收稿，另留期刊入口。
+
+`report.json` 顶层的 `timing` 统计全部候选的时间异常，`quality.time_review` 只列出最终采用且时间待核的主稿。可以用稿件编号回查 `candidates.json` 里的原始时间。一个稿件可能有多个提醒。
+
+自动选题后再回查同一份 JSONL 中初选池之外的材料，最多提名 25 对。复核通过的材料写入 `supplements.json`，逐对决定见 `selection.json` 的 `research`。人工指定 `--edit` 或使用 `--rules-only` 会跳过自动配对和回查。数据表只供相关稿件核对口径，当前匹配 BLS、巴西央行、MLPerf 和 METR。没有原表、只有索引或没有新增事实时不附加。是否实际引用以成稿为准。
+
+重放时保留同一份输入、往期顺序、运行目录、模型配置和参数，跳过采集。以下两条命令只读已有模型响应，缺少对应缓存会停止。重放会重新写出成品，留存原件时请先复制运行目录。
+
+~~~sh
+python -m hotrank.press "$@" --replay
+python -m hotrank.press.briefing --run "$work/run" --replay
+~~~
+
 ## 通过 hotToday 采集并冻结本期资料
 
 同机部署可使用[可选的 Compose 叠加文件](../docker-compose.collector.yml)。初始化数据库、只启动指定来源、开启整点采集和回退的步骤见同级仓库 `hotToday/docs/content-service.md`。原有的 `docker-compose.yml` 单独启动时不启用这套服务。
@@ -28,6 +167,7 @@ python -m hotrank.press.collect --output "$work/sources.jsonl" --limit 25
 | --- | --- |
 | `--mode if_stale`、`--max-age-seconds 900` | 复用未过期结果，其余来源排队采集 |
 | `--mode cached` | 只查已有结果，不发起新的来源抓取 |
+| `--include-datasets` | 让支持该参数的 hotToday 快照同时导出数据表。重新下载这类快照时，给 `--snapshot-id` 命令也加上此开关 |
 | `--mode force` | 要求刷新，服务仍可合并同时到达的相同任务 |
 | `--scope collection` | 限于本次任务关联的版本。失败来源如有上次成功结果，则按服务的回退规则处理 |
 | `--source deepmind --source unnews` | 只选指定来源。可重复使用 `--source` |
@@ -164,13 +304,13 @@ python -m hotrank.press "$@"
 
 ### 只比较选题
 
-在运行环境中注入 PRESS_BASE_URL 和 PRESS_API_KEY。前者是包含 /v1 的 HTTPS 网关地址，本机开发可用回环地址。令牌应限制分组、额度和可用模型。不要把令牌放进命令行、稿件、报告或代码。当前文字接口使用支持 JSON Schema 的 Responses API。分组由令牌及网关路由决定，实际渠道以消费日志为准。
+在运行环境中注入 PRESS_BASE_URL 和 PRESS_API_KEY。前者是包含 /v1 的 HTTPS 网关地址，本机开发可用回环地址。令牌应限制分组、额度和可用模型。不要把令牌放进命令行、稿件、报告或代码。GPT 使用流式 Responses API，Gemini 使用非流式 Chat Completions。两条路径均要求符合 JSON Schema 的完整响应。分组由令牌及网关路由决定，实际渠道以消费日志为准。
 
 ~~~sh
 python -m hotrank.press "$@" --live --select-only
 ~~~
 
-没有历史摘要时，这一步只请求一次选题模型。带往期稿件时还会分批比对事件。selection.json 同时记录纯规则目录、模型推荐、校验后的正选和候补。最终排序请求失败时用合格的新稿按规则继续，未获复核的后续报道不入选，错误记入 failures。--rules-only 停用选题模型，仅做链接和规则去重。PRESS_CHOOSER 和 PRESS_BRIEF 默认使用 gpt-6-luna，PRESS_WRITER 默认使用 gpt-6.2-sol。
+选题可能包含排序、同一事件的配对复核，以及带往期稿件时的分批比对。selection.json 同时记录纯规则目录、模型推荐、校验后的正选和候补。最终排序请求失败时用合格的新稿按规则继续，未获复核的后续报道不入选，错误记入 failures。--rules-only 停用选题模型，仅做链接和规则去重。不加 --newsroom 时，PRESS_CHOOSER 和 PRESS_BRIEF 默认使用 gpt-6-luna，PRESS_WRITER 默认使用 gpt-6.2-sol。
 
 ### 写稿、排版与重放
 
@@ -226,7 +366,15 @@ python -m hotrank.press.audit --source "$work/run" --output "$work/review" --rep
 
 ### 插图与人工校样
 
-可选 --live --illustrate 会向同一网关的 /images/generations 请求封面及至多两张内页图，需指定 PRESS_IMAGE_MODEL。网关须返回 b64_json 格式的 PNG 或 JPEG。不会跟随远程图片地址。失败时记录错误并用纯文字版。重放这类稿件须同样指定 --illustrate 和原图片模型。第 003 期使用本地插图。实际图片渠道单独记账，费用不包含在第 003 期的文字账单内。
+自动版可用 `--live --illustrate` 请求封面及至多两张内页图，须指定 `PRESS_IMAGE_MODEL`。一般图片模型走 `/images/generations`，网关须返回 `b64_json`。第 003 期使用本地插图，实际图片渠道单独记账。
+
+以下三个 Banana 型号在 008 期复测时使用 `/chat/completions`。客户端按完整型号选择接口，同时请求图片与文字，读取回复中内嵌的单张 PNG 或 JPEG。它们沿用 Gemini 的网关与密钥设置。
+
+- `models/gemini-nano-banana-2.1`
+- `models/gemini-nano-banana-3`
+- `models/nano-banana-pro-preview`
+
+自动版可设置 `export PRESS_IMAGE_MODEL=models/gemini-nano-banana-2.1`。模型主编版在首次出刊时设置 `--image-model models/gemini-nano-banana-2.1`，换型号须使用独立输出目录。重放保持原选项和型号。两种接口都不会下载回复中的远程图片链接，失败时也不会自动换接口再次付费。自动版在 `artwork.json` 记录失败项，模型主编版要求三张图齐全才继续排印。
 
 --edit 接受一个 JSON 文件。candidates 必须从本期 snapshot.json 原样复制，防止给别的刊期套用旧编号。order 为主稿顺序，also 给主稿增加辅助来源。sections、images 和 replace 的键用主稿编号。插图用相对于工作目录的路径。下面是格式示意，省略的字段沿用程序结果。
 

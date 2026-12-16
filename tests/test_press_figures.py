@@ -15,6 +15,14 @@ def graph(values, unit='例', kind='bar', title='确认的病例', note=''):
 
 
 class CurrencyTest(unittest.TestCase):
+    def test_incompatible_survey_measures_are_not_comparison_bars(self):
+        table = graph([('学校', '65', 1), ('土地', '72', 2)], unit='%',
+                      title='受访者对不同问题的回答', note='各项口径不一，不作排名')
+        data = [dict(source=0, text=text) for text in ['学校65%', '土地72%']]
+        figure, audit_log = charts.inspect(table, data, {0})
+        self.assertIsNone(figure)
+        self.assertEqual(audit_log['status'], 'not_comparable')
+
     def test_explicit_units_and_scales(self):
         for unit, value, text in [('百万英镑','163','£163m'), ('百万美元','315','roughly $315m'),
                                   ('十亿欧元','55.6','€55.6 billion'), ('十亿美元','4','USD 4bn'),
@@ -112,6 +120,12 @@ class CurrencyTest(unittest.TestCase):
 
 
 class EditionReviewTest(unittest.TestCase):
+    def test_proposal_match_preserves_identity_after_print_normalization(self):
+        key = audit._key('报道', ['GPT\u20116 模型 '], [[1]])
+        self.assertEqual(key, audit._key('报道', ['GPT-6 模型'], [[1]]))
+        self.assertNotEqual(key, audit._key('报道', ['GPT-6 模型'], [[2]]))
+        self.assertNotEqual(key, audit._key('报道', ['GPT-7 模型'], [[1]]))
+
     def test_scarce_source_preference_ends_before_it_crowds_out_regions(self):
         rows = [dict(id=1, source='large', region='europe'),
                 dict(id=2, source='large', region='south_asia'),

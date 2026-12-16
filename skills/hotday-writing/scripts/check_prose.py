@@ -214,14 +214,32 @@ def review_story(story, evidence, cutoff, previous=()):
     return found
 
 
+def _issue_evidence(rows):
+    # Keep the installed, standalone skill usable for plain text. Table IDs
+    # must be reconstructed by the exact same code that built the prompt.
+    root = Path(__file__).resolve().parents[3]
+    if not (root / 'hotrank/press/copydesk.py').is_file():
+        if any(row.get('tables') for row in rows):
+            raise ValueError('请使用 HotDay 仓库内的校对脚本核对表格引用。')
+        return [dict(text=line.strip()) for row in rows
+                for line in row['content'][:18000].splitlines() if line.strip()]
+    sys.path.insert(0, str(root))
+    try:
+        from hotrank.press.copydesk import evidence
+    finally:
+        sys.path.pop(0)
+    return evidence(rows)
+
+
 def review_issue(issue, cards, cutoff):
     by_id = {row['id']: row for row in cards} if cards is not None else None
+    if by_id is not None and len(by_id) != len(cards):
+        raise ValueError('候选与补充材料的编号重复。')
     previous = []
     for story in issue['articles']:
         material = None
         if by_id is not None:
-            material = [dict(text=line.strip()) for key in story['packet']
-                        for line in by_id[key]['content'][:18000].splitlines() if line.strip()]
+            material = _issue_evidence([by_id[key] for key in story['packet']])
         for item in review_story(story, material, cutoff, previous):
             yield (story['title'], item['position'], item['label'], item['excerpt'], item['note'])
         previous.append(story)
@@ -294,6 +312,13 @@ def main():
         if structured:
             issue = json.loads(text)
             cards = json.loads(args.candidates.read_text(encoding='utf-8')) if args.candidates else None
+            if args.candidates:
+                supplements = args.candidates.with_name('supplements.json')
+                if supplements.is_file():
+                    extras = json.loads(supplements.read_text(encoding='utf-8'))
+                    if not isinstance(extras, list) or not isinstance(cards, list):
+                        raise ValueError('候选与补充材料必须为数组。')
+                    cards.extend(extras)
             results = list(review_issue(issue, cards, cutoff or date.fromisoformat(issue['date'])))
         else:
             results = review(text, cutoff=cutoff)

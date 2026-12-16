@@ -3,6 +3,8 @@
 // Runs inside an offline Chromium page. Measure the real print fonts and images.
 module.exports = async function compose(issue) {
   const root = document.querySelector('main');
+  const compact = issue.typography === 'compact';
+  if (compact) root.classList.add('compact');
   function add(parent, tag, cls = '', text = '') {
     const el = document.createElement(tag);
     el.className = cls;
@@ -77,7 +79,13 @@ module.exports = async function compose(issue) {
   const band = add(cover, 'div', 'band');
   add(band, 'span', '', edition + '　／　' + day);
   add(band, 'span', '', dateline.toUpperCase());
-  add(band, 'span', '', '第 ' + number + ' 期');
+  add(band, 'span', '', '第 ' + number + ' 期' + (issue.variant ? '　／　' + issue.variant : ''));
+  const illustrated = issue.variant?.startsWith('D');
+  const chief = illustrated || issue.variant?.startsWith('C');
+  if (chief) {
+    band.style.whiteSpace = 'nowrap';
+    scale(band, 40, 13);
+  }
   const mast = add(cover, 'div', 'mast', 'HotDay');
   add(mast, 'em', '', am ? 'am' : 'pm');
   scale(mast, 195, 100);
@@ -94,9 +102,30 @@ module.exports = async function compose(issue) {
   add(feature, 'div', 'eyebrow', coverSection === '封面故事' ? coverSection : '封面故事　／　' + coverSection);
   const headline = link(feature, '#story-1', articles[0].title, 'headline');
   // Prefer a natural clause boundary when a headline needs two lines.
-  const clause = articles[0].title.match(/^(.{5,14}[，：？])(.{4,14})$/u);
+  const clause = articles[0].title.match(/^(.{5,16}[，：？,] ?)(.{4,16})$/u);
   if (clause && box(headline).height > parseFloat(getComputedStyle(headline).lineHeight) * 1.5) {
     headline.replaceChildren(clause[1], document.createElement('br'), clause[2]);
+  }
+  // Balanced wrapping can put 美 and 元 on different lines. Keep short
+  // amounts together without changing the searchable text of the headline.
+  for (const node of Array.from(headline.childNodes)) {
+    if (node.nodeType !== Node.TEXT_NODE) continue;
+    const amountPattern = /\d[\d.,]{0,8} ?(?:亿|万)?(?:美元|欧元|英镑|日元|人民币|%|％)/gu;
+    const divided = Array.from(node.data.matchAll(amountPattern)).some(match => {
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const rects = range.getClientRects();
+      return rects.length && rects[rects.length - 1].top - rects[0].top > 20;
+    });
+    if (!divided) continue;
+    const pieces = node.data.split(new RegExp('(' + amountPattern.source + ')', 'u'));
+    node.replaceWith(...pieces.map((text, i) => {
+      if (i % 2 === 0) return text;
+      const amount = add(null, 'span', '', text);
+      amount.style.whiteSpace = 'nowrap';
+      return amount;
+    }));
   }
   scale(headline, art ? 147 : 280, 22);
   if (!art && articles[0].deck) {
@@ -197,6 +226,12 @@ module.exports = async function compose(issue) {
       nextColumn();
     }
   }
+  function fitsOpening(fragment) {
+    col.append(fragment);
+    const enough = box(fragment).height >= parseFloat(getComputedStyle(fragment).lineHeight) * 2.9;
+    fragment.remove();
+    return enough;
+  }
   function begin(s, n, image, refs, figure) {
     const length = s.paragraphs.join('').length;
     const heading = add(null, 'header');
@@ -205,21 +240,30 @@ module.exports = async function compose(issue) {
     add(label, 'span', '', s.section);
     add(label, 'i', '', pad(n));
     add(heading, 'h2', '', s.title);
-    if (s.deck) add(heading, 'div', 'deck', s.deck);
+    if (s.deck) {
+      const deck = add(heading, 'div', 'deck', s.deck);
+      if (illustrated) {
+        deck.style.textWrap = 'balance';
+        deck.style.textAlign = 'left';
+      }
+    }
     for (;;) {
       const empty = !col.firstChild;
-      const wide = empty && col === grid.firstChild && (n === 1 || length > 650);
+      const wide = empty && col === grid.firstChild && (n === 1 || length > 650 || s.section === '最后一页');
       heading.className = wide ? 'lead' : length < 550 ? 'mini' : '';
       if (wide) page.insertBefore(heading, grid);
       else col.append(heading);
-      if (image) col.append(image);
+      if (image) {
+        if (illustrated) image.style.maxHeight = '330px';
+        col.append(image);
+      }
       if (n === articles.length && image && length < 900 && !figure) {
         // When only a few lines would spill, reduce the illustration on this
         // page and keep its aspect ratio. Never shrink the article type.
         const trial = s.paragraphs.map(text => add(col, 'p', '', text));
         col.append(refs);
         const limit = Math.floor(box(image).height + room());
-        if (room() < 0 && limit >= 126) image.style.maxHeight = limit + 'px';
+        if (room() < 0 && limit >= (illustrated ? 210 : 126)) image.style.maxHeight = limit + 'px';
         trial.forEach(p => p.remove());
         refs.remove();
       }
@@ -227,12 +271,26 @@ module.exports = async function compose(issue) {
       const keepChart = figure && s.paragraphs.length === 1 && !empty && box(probe).height < 245;
       if (keepChart) col.append(figure);
       if (s.paragraphs.length === 1) col.append(refs);
-      // Keep at least three lines (or a shorter complete piece) under a headline.
-      const ok = room() >= -0.1 ||
-        (!keepChart && s.paragraphs[0].length >= 48 && box(col).bottom - box(probe).top >= 104);
+      // Reserve room for a real paragraph fragment beneath an opening illustration.
+      // A new column gets a fresh full-size image, even after a failed fit here.
+      if (illustrated && image && room() < 0 && !empty) {
+        const available = box(col).bottom - box(probe).top;
+        const needed = !keepChart && s.paragraphs[0].length >= 48
+          ? Math.min(-room(), 155 - available) : -room();
+        if (needed > 0) image.style.maxHeight = Math.max(210, Math.floor(box(image).height - needed)) + 'px';
+      }
+      let ok = room() >= -0.1;
+      const canSplit = !keepChart && s.paragraphs[0].length >= 48 && box(col).bottom - box(probe).top >= 104;
       probe.remove();
       figure?.remove();
       refs.remove();
+      if (!ok && canSplit) {
+        // Use the same punctuation and widow rules as the actual column split.
+        if (illustrated && image) {
+          const fragment = split(probe);
+          ok = fragment && fitsOpening(fragment);
+        } else ok = true;
+      }
       if (ok) return;
       heading.remove();
       image?.remove();
@@ -259,14 +317,38 @@ module.exports = async function compose(issue) {
     // Avoid a lone final line and a line that begins with closing punctuation.
     lo = Math.min(lo, cuts.length - 24);
     if (lo < 24) return null;
+    // A decimal point is not a sentence boundary. Keep figures such as
+    // 9.5% and 2,000 together when manually spilling into another column.
+    const inFigure = i => /[0-9.,]/.test(text[cuts[i] - 1]) &&
+      /[0-9%％]/.test(text[cuts[i]]);
+    // CSS cannot protect a word when we turn a paragraph into two DOM
+    // nodes. The fit probe can end inside a word even when the real line
+    // would wrap the entire word. Exclude those boundaries before slicing.
+    let boundary = i => !inFigure(i);
+    if (compact) {
+      const spans = [];
+      for (const m of text.matchAll(/[A-Za-z0-9]+(?:[.,'’\u2010\u2011-][A-Za-z0-9]+)*[%％]?/gu)) {
+        if (m.index > cuts[lo]) break;
+        if (m[0].length > 1) spans.push([m.index, m.index + m[0].length]);
+      }
+      boundary = i => {
+        const offset = cuts[i];
+        return !spans.some(([a,b]) => a < offset && offset < b) &&
+          !/[”’）》」』】。，！？、；：,.!?;:%％]/u.test(text.slice(offset).trimStart()[0] || '') &&
+          !/[“‘（《「『【]/u.test(text.slice(0, offset).trimEnd().at(-1) || '');
+      };
+    }
     const nearby = Math.max(24, lo - 32);
     for (let i = lo; i >= nearby; i--) {
-      if (/[。！？，、；：.?!,; ]/.test(text[cuts[i] - 1]) && !/[”’）》」]/.test(text[cuts[i]])) {
+      if (boundary(i) && /[。！？，、；：.?!,; ]/.test(text[cuts[i] - 1]) && !/[”’）》」]/.test(text[cuts[i]])) {
         lo = i;
         break;
       }
     }
-    while (lo > 0 && /[”’）》」。，！？、；：,.!?]/.test(text[cuts[lo]])) lo--;
+    const fitted = lo;
+    while (lo > 0 && (!boundary(lo) || /[”’）》」。，！？、；：,.!?]/.test(text[cuts[lo]]))) lo--;
+    // A token longer than an entire column still has to make progress.
+    if (compact && !lo && !col.firstChild) lo = fitted;
     if (!lo) return null;
     fragment.textContent = text.slice(0, cuts[lo]);
     if (!fits(fragment)) return null;
@@ -275,8 +357,40 @@ module.exports = async function compose(issue) {
     return fragment;
   }
 
+  // Leave the final scene in one column. On a dedicated closing page prefer
+  // a natural paragraph break, balancing the left illustration with the right text.
+  function closingBreak(story, refs) {
+    const left = col, right = col.nextElementSibling;
+    if (!right || right.firstChild || story.paragraphs.length > 12) return -1;
+    const trial = story.paragraphs.map(text => add(right, 'p', '', text));
+    right.append(refs);
+    let best = -1, difference = Infinity;
+    for (let i = 1; i < trial.length; i++) {
+      left.append(trial[i-1]);
+      col = left;
+      const a = room();
+      if (a < 0) break;
+      col = right;
+      const b = room();
+      if (b >= 0 && Math.abs(a-b) < difference) {
+        best = i;
+        difference = Math.abs(a-b);
+      }
+    }
+    trial.forEach(p => p.remove());
+    refs.remove();
+    col = left;
+    return best;
+  }
+
   nextColumn();
   for (const [i, story] of articles.entries()) {
+    if (i && i === articles.length - 1 && story.section === '最后一页' && grid.querySelector('p')) {
+      col = grid.lastElementChild;
+      nextColumn();
+      // Reserve the full text size and tighten only the whitespace on long endings.
+      if (story.paragraphs.join('').length > 560) page.classList.add('long-closing');
+    }
     const refs = add(null, 'div', 'sources', '原文　');
     for (const [j, source] of story.sources.entries()) {
       if (j) refs.append(' · ');
@@ -284,10 +398,13 @@ module.exports = async function compose(issue) {
     }
     const figure = story.chart && chartBlock(story.chart, i);
     begin(story, i + 1, images[i], refs, figure);
+    const turn = illustrated && i === articles.length - 1 && story.section === '最后一页' &&
+      !figure && images[i] && page.querySelector('.lead') ? closingBreak(story, refs) : -1;
     const start = pages.length;
     const single = story.paragraphs.length === 1;
     const chartAfter = Math.max(1, Math.min(story.chart_after || 2, story.paragraphs.length - 1));
     for (const [j, text] of story.paragraphs.entries()) {
+      if (j === turn) nextColumn();
       const p = add(null, 'p', '', text);
       p.dataset.paragraph = i + '-' + j;
       const last = j === story.paragraphs.length - 1 && !(figure && single);
@@ -297,7 +414,12 @@ module.exports = async function compose(issue) {
         if (room() >= -0.1) break;
         p.remove();
         refs.remove();
-        const fragment = split(p);
+        // Do not strand a short source paragraph, or half of the sentence
+        // that explains a chart, on the far side of a column break.
+        const beforeChart = figure && j + 1 === chartAfter;
+        const keepWhole = compact && ((last && !figure) || beforeChart) && text.length <= 90 &&
+          col.firstChild && !col.lastElementChild.matches('header,img') && !p.classList.contains('continued');
+        const fragment = keepWhole ? null : split(p);
         if (fragment) col.append(fragment);
         else if (!col.firstChild || col.lastElementChild.matches('header,img')) {
           throw Error('段落或来源超出版心 ' + story.id);
@@ -332,7 +454,7 @@ module.exports = async function compose(issue) {
     const title = add(row, 'b', '', articles[i].title);
     add(row, 'small', '', articles[i].section);
     add(row, 'strong', '', pad(entry.start));
-    const clause = title.textContent.match(/^(.{6,24}[，：？])(.{5,24})$/u);
+    const clause = title.textContent.match(/^(.{6,24}[，：？,] ?)(.{5,24})$/u);
     if (clause && box(title).height > parseFloat(getComputedStyle(title).lineHeight) * 1.5) {
       const height = box(title).height;
       title.replaceChildren(clause[1], document.createElement('br'), clause[2]);
@@ -414,6 +536,32 @@ module.exports = async function compose(issue) {
     if (links?.length !== story.sources.length ||
         story.sources.some((s, j) => new URL(s.url).href !== links[j].href)) {
       throw Error('原文链接缺失或顺序不符 ' + story.id);
+    }
+  }
+  // Measure actual typeset lines after pagination and font loading.
+  if (chief) {
+    const lines = el => Math.round(box(el).height / parseFloat(getComputedStyle(el).lineHeight));
+    toc[0].cover_lines = lines(headline);
+    for (const [i, entry] of toc.entries()) {
+      if (images[i]) entry.image_page = pages.indexOf(images[i].closest('section')) + 1;
+      if (illustrated && images[i]) {
+        const opening = images[i].nextElementSibling;
+        if (entry.image_page !== entry.start || opening?.dataset.paragraph !== i + '-0') {
+          throw Error('标题、插图和首段未在同页相邻排印 ' + entry.id);
+        }
+        entry.image_height_px = Math.round(box(images[i]).height);
+        entry.opening_lines = lines(opening);
+      }
+      const parts = pages[entry.end - 1].querySelectorAll('p[data-paragraph^="' + i + '-"]');
+      entry.end_lines = Array.from(parts).reduce((total, p) => total + lines(p), 0);
+    }
+    for (const [i, p] of pages.entries()) {
+      for (const part of p.querySelectorAll('p.continued')) {
+        if (lines(part) === 1) {
+          const story = Number(part.dataset.paragraph.split('-')[0]);
+          toc[story].lonely_line_page ??= i + 1;
+        }
+      }
     }
   }
   const readback = pages.map(p => ({
