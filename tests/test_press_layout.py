@@ -205,16 +205,18 @@ class LayoutTest(unittest.TestCase):
         self.assertFalse(self.pdf.exists())
         self.assertFalse((self.folder / "summary.json").exists())
 
-    def test_noto_sc_repairs_issue_010_dragon_only_when_supported_by_manuscript(self):
+    def test_font_aliases_are_repaired_only_when_supported_by_manuscript(self):
         from pypdf import PdfWriter
         from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
         from hotrank.press.layout.verify import _restore_text
 
-        def text_map(name, text):
+        original = b'<01> <2EF0>\n<02> <2EE6>\n'
+
+        def text_map(name, text, cmap_data=original):
             writer = PdfWriter()
             page = writer.add_blank_page(width=400, height=500)
             cmap = DecodedStreamObject()
-            cmap.set_data(b'<01> <2EF0>\n<02> <2EE6>\n')
+            cmap.set_data(cmap_data)
             font = DictionaryObject({
                 NameObject('/FontDescriptor'): DictionaryObject({NameObject('/FontName'): NameObject(name)}),
                 NameObject('/ToUnicode'): cmap,
@@ -225,12 +227,27 @@ class LayoutTest(unittest.TestCase):
             return font['/ToUnicode'].get_data()
 
         name = '/OAAAAA+NotoSerifCJKsc-Regular'
-        original = b'<01> <2EF0>\n<02> <2EE6>\n'
         self.assertEqual(text_map(name, '比班·基德龙'), b'<01> <9F99>\n<02> <2EE6>\n')
         self.assertEqual(text_map('/Subset+NotoSansCJKsc-Bold', '龙与鸟'), b'<01> <9F99>\n<02> <9E1F>\n')
         self.assertEqual(text_map(name, '原文区分龙和⻰'), original)
         self.assertEqual(text_map(name, '无关的文字'), original)
         self.assertEqual(text_map('/Other', '比班·基德龙'), original)
+
+        pingfang = '/NBAAAA+PingFangSC-Medium'
+        labels = b'<63> <2EF0>\n<FF> <2EDC>\n'
+        self.assertEqual(text_map(pingfang, '光刻胶·龙飞', labels), b'<63> <9F99>\n<FF> <98DE>\n')
+        self.assertEqual(text_map(pingfang, '龙飞与⻰⻜', labels), labels)
+        self.assertEqual(text_map(pingfang, '鸟'), original)
+        self.assertEqual(text_map('/Other', '龙飞', labels), labels)
+
+    def test_print_host_chart_roundtrip(self):
+        try:
+            from deploy.press.check_fonts import check_render_roundtrip
+            result = check_render_roundtrip()
+        except (ModuleNotFoundError, RuntimeError) as exc:
+            self.check_dependencies(str(exc))
+            raise
+        self.assertGreater(result["total_pages"], 0)
 
     def test_sol_illustrated_openings_stay_with_text(self):
         data = sample(6)

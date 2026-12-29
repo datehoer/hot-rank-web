@@ -40,27 +40,32 @@ NOTO_SC = dict((
 ).split())
 
 
+# macOS Chromium uses these radicals for PingFang SC chart labels.
+# Only repair observed aliases, and only when the manuscript disambiguates them.
+PINGFANG_SC = {"⻰": "龙", "⻜": "飞"}
+
+
 def _restore_text(writer, issue=None):
     original = json.dumps(issue, ensure_ascii=False) if issue else ""
 
-    def mapped_char(c, noto, songti):
-        if noto and c in NOTO_SC and c not in original and NOTO_SC[c] in original:
-            return NOTO_SC[c]
+    def mapped_char(c, aliases, songti):
+        if c in aliases and c not in original and aliases[c] in original:
+            return aliases[c]
         if not 0x2E80 <= ord(c) < 0x2FE0:
             return c
         # STSongti maps its mouth glyph to U+2F1C. Applying this exception to
         # other fonts would turn, for example, 又回到队里 into 口回到队里.
         return "口" if c == "⼜" and songti else RADICALS.get(c, unicodedata.normalize("NFKC", c))
 
-    def replace_char(match, noto, songti):
+    def replace_char(match, aliases, songti):
         c = chr(int(match[2], 16))
-        mapped = mapped_char(c, noto, songti)
+        mapped = mapped_char(c, aliases, songti)
         return match[0] if mapped == c else match[1] + f"<{ord(mapped):04X}>"
 
-    def replace_range(match, noto, songti):
+    def replace_range(match, aliases, songti):
         lo, hi, base = int(match[2], 16), int(match[3], 16), int(match[4], 16)
         chars = [chr(base + i) for i in range(hi - lo + 1)]
-        mapped = [mapped_char(c, noto, songti) for c in chars]
+        mapped = [mapped_char(c, aliases, songti) for c in chars]
         if mapped == chars:
             return match[0]
         return match[1] + "[" + " ".join(f"<{ord(c):04X}>" for c in mapped) + "]"
@@ -75,12 +80,16 @@ def _restore_text(writer, issue=None):
             raw = font["/ToUnicode"].get_data().decode("latin1")
             descriptor = font.get("/FontDescriptor")
             name = str(descriptor.get_object().get("/FontName", "")) if descriptor else ""
-            noto = "Noto" in name and "CJKsc" in name
+            aliases = {}
+            if "Noto" in name and "CJKsc" in name:
+                aliases = NOTO_SC
+            elif name.rsplit("+", 1)[-1].lstrip("/").startswith("PingFangSC-"):
+                aliases = PINGFANG_SC
             songti = "STSongti-SC" in str(font.get("/BaseFont", ""))
             fixed = re.sub(r"^(<[0-9a-fA-F]+>\s+)<([0-9a-fA-F]{4})>$",
-                           lambda match: replace_char(match, noto, songti), raw, flags=re.M)
+                           lambda match: replace_char(match, aliases, songti), raw, flags=re.M)
             fixed = re.sub(r"^(<([0-9a-fA-F]+)>\s+<([0-9a-fA-F]+)>\s+)<([0-9a-fA-F]{4})>$",
-                           lambda match: replace_range(match, noto, songti), fixed, flags=re.M)
+                           lambda match: replace_range(match, aliases, songti), fixed, flags=re.M)
             if fixed != raw:
                 cmap = DecodedStreamObject()
                 cmap.set_data(fixed.encode("latin1"))

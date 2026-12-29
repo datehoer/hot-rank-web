@@ -44,25 +44,33 @@ cat /var/lib/hotday-press/week.json
 
 ## 部署与验证
 
-从仓库根目录导出已提交的应用并做离线验证。下面的命令只在新建的临时目录安装依赖。需要 Python 3.12、Node 22、Chrome、Poppler 和 Noto CJK 字体。可用 `PRESS_CHROMIUM` 指定本机 Chrome。
+从仓库根目录导出已提交的应用。下面的命令只在新建的临时目录安装依赖。需要 Python 3.12、Node 22、Chrome 和 Poppler。可用 `PRESS_CHROMIUM` 指定本机 Chrome。Linux 出刊机还需安装 Noto CJK 字体。macOS 使用本机字体验证同一份中文图表的 PDF 回读，跳过 Linux 字库目录检查。
 
 ~~~sh
 set -eu
 stage=$(mktemp -d)
 mkdir "$stage/app"
 git archive HEAD hotrank/__init__.py hotrank/detail_sources.py hotrank/press_sources.py \
-  hotrank/press skills/hotday-writing deploy/press | tar -x -C "$stage/app"
+  hotrank/press skills/hotday-writing deploy/press tests | tar -x -C "$stage/app"
 cp "$stage/app/deploy/press/"package*.json "$stage/"
 python3.12 -m venv "$stage/.venv"
 "$stage/.venv/bin/python" -m pip install -r "$stage/app/deploy/press/requirements.txt"
 (cd "$stage" && npm ci --ignore-scripts --no-audit --no-fund)
-(cd "$stage/app" && "$stage/.venv/bin/python" -B -m deploy.press.check_fonts --render)
+cd "$stage/app"
+if [ "$(uname -s)" = Darwin ]; then
+  "$stage/.venv/bin/python" -B -c 'from deploy.press.check_fonts import check_bfrange_restore, check_render_roundtrip
+check_bfrange_restore()
+print(check_render_roundtrip()["total_pages"])'
+else
+  "$stage/.venv/bin/python" -B -m deploy.press.check_fonts --render
+fi
 PYTHONPATH=tests "$stage/.venv/bin/python" -B -m unittest \
   test_press_trial test_press_alerts test_press_ranker test_press_recut test_press_artdesk
 node --test tests/test_press_mail_worker.mjs
+cd - >/dev/null
 ~~~
 
-以上测试使用本地模拟邮件和模型。若要同时测试网站的采集入口，另在开发环境安装仓库根目录的依赖。不要在出刊时段启动制作服务做空跑。
+以上测试使用本地模拟邮件和模型。测试完成后可删除临时目录。部署时只复制应用的 hotrank、skills 和 deploy 目录。若要同时测试网站的采集入口，另在开发环境安装仓库根目录的依赖。不要在出刊时段启动制作服务做空跑。
 
 1. 在目标机确认 `hotdaypress` 的主目录是 `/var/lib/hotday-press`，并保留已有 `archive`、`issues`、账本和发件锁。应用放在 `/opt/hotday-press/app`，Python 虚拟环境和 Node 依赖分别在上一级的 `.venv` 和 `node_modules`。在目标路径创建虚拟环境并安装依赖，不搬移临时虚拟环境。核对 Chrome、Poppler 和字体路径。
 2. 参考 [runtime.example](runtime.example) 配置 `/etc/hotday-press/runtime`。另行配置 `secrets` 中的 `PRESS_API_KEY` 和 `HOTDAY_WRITE_TOKEN`，`cloudflare.json` 的 `endpoint`、`user`、`recipient` 和 `key`，以及 `analytics` 的 `CF_ACCOUNT_ID` 与 `WRANGLER`。这些主机文件均由 root 保管，权限 0600。部署新版本时保留原有私密配置。
