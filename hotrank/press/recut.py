@@ -55,29 +55,39 @@ def source(base):
                 screening=read(base / 'screening.json'), bundles=bundles, editor=editor, label=label[1])
 
 
-def rates_for(root):
+def rates_for(root, image_model=None):
+    """Apply the image policy only to new orders, preserving frozen editions."""
     path = root / 'snapshot.json'
-    if not path.is_file():
-        return artdesk.RATES
-    snapshot = read(path)
-    if 'recut' not in snapshot:
-        raise ValueError('expected a dedicated recut folder')
-    if 'rate_card' not in snapshot['recut']:
-        if not (root / 'art-budget.json').is_file():
-            raise ValueError('missing pilot order')
-        return artdesk.PILOT_RATES
+    if path.is_file():
+        snapshot = read(path)
+        if 'recut' not in snapshot:
+            raise ValueError('expected a dedicated recut folder')
+        if 'rate_card' not in snapshot['recut']:
+            if not (root / 'art-budget.json').is_file():
+                raise ValueError('missing pilot order')
+            return artdesk.PILOT_RATES
+        image_model = snapshot['recut'].get('image_model')
+    if image_model:
+        if image_model not in artdesk.RATES:
+            raise ValueError('unknown illustration model')
+        return {image_model: artdesk.RATES[image_model]}
     return artdesk.RATES
 
 
-def prepare(src, root, desk, *, budget=artdesk.DEFAULT_LIMIT, count=6, target=18500, max_drop=6):
+def prepare(src, root, desk, *, budget=artdesk.DEFAULT_LIMIT, count=6, target=18500, max_drop=6,
+            story_editor=None, image_model=None):
     stories, editor, cutoff = src['issue']['articles'], src['editor'], src['cutoff']
-    rates = rates_for(root)
+    rates = rates_for(root, image_model)
     artdesk.plan_job(stories, editor, budget=budget, count=count, rates=rates)
     if target <= 0 or max_drop < 0:
         raise ValueError('invalid target or withdrawal limit')
     settings = dict(budget=budget, count=count, target=target, max_drop=max_drop, editor=editor)
-    if rates is artdesk.RATES:
+    if story_editor:
+        settings['story_editor'] = story_editor
+    if rates is not artdesk.PILOT_RATES:
         settings['rate_card'] = fingerprint(rates)
+        if len(rates) == 1:
+            settings['image_model'] = next(iter(rates))
     snapshot = root / 'snapshot.json'
     style = read(snapshot)['recut'].get('story_style', 1) if snapshot.is_file() else storydesk.VERSION
     if style not in (1, 2, storydesk.VERSION):
@@ -90,7 +100,7 @@ def prepare(src, root, desk, *, budget=artdesk.DEFAULT_LIMIT, count=6, target=18
     def ask(job, stage):
         return desk.ask(root, job, stage)
 
-    closing, story_log = narrative.run(src['bundles'][int(stories[-1]['id'])], stories[-1], editor, cutoff,
+    closing, story_log = narrative.run(src['bundles'][int(stories[-1]['id'])], stories[-1], story_editor or editor, cutoff,
                                        ask, legacy=style == 1, six_steps=style == storydesk.VERSION)
     write(root / 'narrative.json', story_log)
     write(root / 'closing.json', closing)
@@ -208,14 +218,15 @@ def publish(src, root, desk, code, stories, artwork, trims, story_log, *, visual
 
 
 def produce(src, root, desk, *, budget=artdesk.DEFAULT_LIMIT, count=6, target=18500, max_drop=6,
-            workers=3, control=False, visual=True):
+            workers=3, control=False, visual=True, story_editor=None, image_model=None):
     root = Path(root).resolve()
     if (root.is_relative_to(src['base']) or src['base'].is_relative_to(root)
             or not 1 <= workers <= 3 or visual and not shutil.which('pdftoppm')):
         raise ValueError('expected separate output, 1–3 workers and pdftoppm for visual review')
     shared = root / 'shared'
     plan, short, trims, story_log = prepare(src, shared, desk, budget=budget, count=count,
-                                           target=target, max_drop=max_drop)
+                                           target=target, max_drop=max_drop, story_editor=story_editor,
+                                           image_model=image_model)
     missing = sum(not (shared / 'responses' / (v['job'] + '.json')).exists() for v in plan['pictures'])
     if desk.illustrator and desk.used + missing > desk.limit:
         raise chief.BudgetExceeded('not enough calls left to place the complete illustration order')

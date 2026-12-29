@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import threading
 
 from . import art, charts, closing, continuity, copydesk, editorial, gateway, layout, packets as grouping, research
 from .records import checkpoint, fingerprint, read, write
@@ -225,8 +226,8 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
             count=30, reserves=10, limit=120, workers=3, client=None, recommend=True,
             chooser='gpt-6-luna', writer='gpt-6.2-sol', brief='gpt-6-luna',
             edit=None, select_only=False, draft_only=False, renderer=layout.render,
-            illustrator=None, image_model=None, reviewer=None, fallback=None,
-            full_window=False, routine=None, magazine=False):
+            illustrator=None, image_model=None, reviewer=None, fallback=None, ranker=None,
+            full_window=False, routine=None, magazine=False, finance=None):
     """Plan offline by default. A saved response is reusable only for an identical request."""
     if slot not in ('morning', 'evening') or not number.isascii() or not number.isdigit():
         raise ValueError('use a morning or evening slot and numeric issue number')
@@ -255,7 +256,7 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
         originals = {tuple(r.get(k) for k in keys) for r in rows}
         if any(tuple(c.get(k) for k in keys) not in originals for c in cards):
             raise ValueError('snapshot source changed. Use a new output directory')
-        if full_window or reviewer or fallback or routine:
+        if full_window or reviewer or fallback or routine or ranker:
             raise ValueError('new editing options require a new output directory')
     else:
         cards = editorial.prepare(rows, cutoff=cutoff, previous=previous, limit=limit)
@@ -274,6 +275,10 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
         freeze['newsroom'] = 3 if magazine else 2
         if full_window:
             freeze['window'] = fingerprint(rows)
+    if finance:
+        freeze['finance'] = finance
+    if ranker:
+        freeze['ranker'] = ranker
     if recent or previous:
         freeze['history'] = fingerprint([previous, recent])
     # Replaying an older issue must not introduce a new paid decision or change its shortlist.
@@ -299,25 +304,50 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
     eligible = cards
     rules, _ = editorial.plan(cards, [], count=count, reserves=reserves, classic=classic)
     routes = {}
+    route_lock = threading.Lock()
+    unavailable = {}
     reviewer = reviewer or chooser
+    ranking_model = None
 
-    def desk(job):
+    def desk(job, *, rank_keys=None):
         """Remember a successful alternative so replay never attempts the failed primary."""
-        if not fallback or fallback == chooser or job['model'] != chooser:
-            return checkpoint(folder, job, client)
+        def request(task):
+            result = checkpoint(folder, task, client)
+            if rank_keys is not None:
+                value = result.get('data') if isinstance(result, dict) else None
+                ids = value.get('ids') if isinstance(value, dict) else None
+                if not isinstance(ids, list) or not any(type(i) is int and i in rank_keys for i in ids):
+                    raise gateway.ModelError('invalid selection')
+            return result
+
+        model = job['model']
+        # Review and final ranking can share a model without sharing a fallback policy.
+        if not fallback or fallback == model or (rank_keys is None and model != chooser):
+            return request(job)
         route = fingerprint([job, fallback])
         marker = folder / 'fallbacks' / (route + '.json')
         if marker.exists():
             note = read(marker)
         else:
-            try:
-                return checkpoint(folder, job, client)
-            except gateway.ModelError as exc:
-                note = dict(model=chooser, fallback=fallback, error=str(exc))
-        reply = checkpoint(folder, dict(job, model=fallback), client)
+            with route_lock:
+                tripped = unavailable.get(model)
+            primary = folder / 'responses' / (fingerprint(job) + '.json')
+            if tripped and not primary.exists():
+                note = dict(model=model, fallback=fallback, error=tripped)
+            else:
+                try:
+                    return request(job)
+                except gateway.ModelError as exc:
+                    err = str(exc)
+                    if err in ('HTTP 401', 'HTTP 402', 'HTTP 403', 'HTTP 404', 'HTTP 429'):
+                        with route_lock:
+                            unavailable.setdefault(model, err)
+                    note = dict(model=model, fallback=fallback, error=err)
+        reply = request(dict(job, model=fallback))
         if not marker.exists():
             write(marker, note)
-        routes[route] = note
+        with route_lock:
+            routes[route] = note
         return reply
 
     def review(batch):
@@ -340,6 +370,13 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
             def screen(offset):
                 batch = cards[offset:offset + 40]
                 job = continuity.screen(batch, recent, chooser, classic=classic)
+                # A pilot can change the active selector after a price check. Only
+                # reuse an exact prior batch, never send a request to the retired model.
+                if not classic and chooser != 'models/gemini-4-carbon':
+                    old_job = dict(job, model='models/gemini-4-carbon')
+                    cache = folder / 'responses' / (fingerprint(old_job) + '.json')
+                    if cache.is_file():
+                        return batch, read(cache), None
                 try:
                     return batch, desk(job), None
                 except gateway.ModelError as exc:
@@ -394,16 +431,14 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
             except gateway.ModelError as exc:
                 failures['companions'] = str(exc)
         keys = set(_ids(eligible))
-        job = copydesk.selection(eligible, min(count + reserves, len(eligible)), chooser, recent=recent,
+        job = copydesk.selection(eligible, min(count + reserves, len(eligible)), ranker or chooser, recent=recent,
                                  group=bool(freeze.get('event_packets')), classic=classic)
         try:
-            response = desk(job)
+            response = desk(job, rank_keys=keys)
             responses.append(response)
+            ranking_model = response['model']
             value = response['data']
-            ids = value.get('ids') if isinstance(value, dict) else None
-            if not isinstance(ids, list) or not any(type(i) is int and i in keys for i in ids):
-                raise gateway.ModelError('invalid selection')
-            recommended = [i for i in ids if type(i) is int and i in keys]
+            recommended = [i for i in value['ids'] if type(i) is int and i in keys]
             if recent or freeze.get('event_packets'):
                 for field, target in [('exclude', excluded), ('confirmed', confirmed)]:
                     if isinstance(value.get(field), list):
@@ -491,6 +526,8 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
         lookups.extend(decisions)
     selection = dict(rules=_ids(rules), recommended=recommended, selected=_ids(main), reserves=_ids(reserve),
                      packets=[_ids(r) for r in packets], failures=failures.copy())
+    if ranker:
+        selection['ranking_model'] = ranking_model
     if magazine:
         selection['closing'] = dict(id=closing_id, recommended=closing_ids, considered=_ids(options) if count > 1 else [])
         selection['publication_basis'] = dict(Counter(r['publication_basis'] for r in rows if r.get('publication_basis')))
@@ -551,6 +588,8 @@ def produce(rows, folder: Path, *, cutoff: datetime, slot: str, number: str, pre
         return report
 
     def authors(packet):
+        if finance and packet[0].get('category') == 'business' and not packet[0].get('_closing'):
+            return finance, finance
         important = (packet is packets[0] or packet[0].get('_closing') or len(packet) > 1 or packet[0].get('tables')
                      or packet[0].get('development') or packet[0].get('content_status') in
                      ('preprint', 'accepted_manuscript') or len(packet[0]['content']) > 6500)

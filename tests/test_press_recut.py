@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from hotrank.press import artdesk, chief, copydesk, editorial, recut, records
+from hotrank.press import artdesk, chief, copydesk, editorial, gateway, recut, records
 
 
 class RecutTest(TestCase):
@@ -58,6 +58,37 @@ class RecutTest(TestCase):
             with self.assertRaises(ValueError):
                 recut.produce(self.src, out, self.desk, budget=amount, visual=False)
         self.assertEqual(self.desk.used, 0)
+
+    def test_single_image_model_covers_plan_ending_draw_and_replay(self):
+        model = 'gpt-image-2'
+        last = dict(self.stories[-1], paragraphs=['换个角度写末篇。'])
+        recut.narrative.run.return_value = (last, dict(action='changed'))
+        revised = dict(model=model, reason='呼应末篇', direction='从车窗看公交站，窗外留白。')
+        self.client.side_effect = [self.client.return_value, dict(model='model', data=revised)]
+        with patch.object(recut, 'publish', return_value={}):
+            recut.produce(self.src, self.output, self.desk, image_model=model, budget=390000, visual=False)
+            recut.produce(self.src, self.output, chief.Desk(None), budget=390000, visual=False)
+        plan, ending = [c.kwargs['schema']['properties'] for c in self.client.call_args_list]
+        self.assertEqual(plan['pictures']['items']['properties']['model']['enum'], [model])
+        self.assertEqual(ending['model']['enum'], [model])
+        self.assertEqual([c.kwargs['model'] for c in self.artist.call_args_list], [model]*6)
+        root = self.output / 'shared'
+        self.assertEqual(records.read(root / 'art-budget.json')['reserved'], 360000)
+        self.assertEqual(records.read(root / 'snapshot.json')['recut']['image_model'], model)
+        self.assertEqual(list(recut.rates_for(root)), [model])
+
+    def test_single_image_model_rejects_wrong_artist_before_drawing(self):
+        self.client.return_value['data']['pictures'][0]['model'] = 'models/gemini-nano-banana-2.1'
+        with self.assertRaisesRegex(gateway.ModelError, 'invalid or mismatched artplan answer'):
+            recut.produce(self.src, self.output, self.desk, image_model='gpt-image-2',
+                          budget=390000, visual=False)
+        self.artist.assert_not_called()
+
+    def test_existing_multi_model_snapshot_keeps_its_original_rates(self):
+        root = self.output / 'shared'
+        original = recut.prepare(self.src, root, self.desk)
+        self.assertEqual(recut.prepare(self.src, root, chief.Desk(None), image_model='gpt-image-2'), original)
+        self.assertIs(recut.rates_for(root, 'gpt-image-2'), artdesk.RATES)
 
     def test_cap_before_buying_and_frozen_configuration(self):
         self.desk.limit = 6

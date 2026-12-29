@@ -63,6 +63,7 @@ def main():
             if args.magazine:
                 options['magazine'] = True
             options.update(full_window=True, reviewer=os.getenv('PRESS_REVIEWER', 'gpt-6.2-sol'),
+                           ranker=os.getenv('PRESS_RANKER') or None,
                            routine=os.getenv('PRESS_ROUTINE', 'gpt-6-luna'),
                            fallback=os.getenv('PRESS_CHOOSER_FALLBACK', 'gpt-6-luna'))
         result = produce(rows, args.output, illustrator=illustrator, image_model=os.getenv('PRESS_IMAGE_MODEL'),
