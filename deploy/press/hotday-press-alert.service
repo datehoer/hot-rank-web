@@ -1,0 +1,19 @@
+[Unit]
+Description=Notify HotDay operations about missed issues or delivery failures
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=openclaw
+LoadCredential=week:/var/lib/hotday-press/week.json
+StateDirectory=hotday-press-alert
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -IB /opt/hotday-press/app/deploy/press/alerts.py
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+InaccessiblePaths=-/run/docker.sock
+UMask=0077
+TimeoutStartSec=100

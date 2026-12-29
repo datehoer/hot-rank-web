@@ -1,18 +1,24 @@
-"""Shared Beijing publication windows for the finite HotDay trial and its mailer."""
-from datetime import date, timedelta
+"""One finite series of morning and evening editions, in Beijing time."""
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 BJ = ZoneInfo("Asia/Shanghai")
-START = date(2026, 12, 19)
-END = START + timedelta(days=7)
+FIRST = datetime(2026, 12, 28, 19, tzinfo=BJ)
+NUMBERS = range(24, 38)
+STEP = timedelta(hours=12)
+END = FIRST + len(NUMBERS) * STEP
+LAST = FIRST + (len(NUMBERS) - 1) * STEP
+
+
+def slots():
+    for index, number in enumerate(NUMBERS):
+        when = FIRST + index * STEP
+        yield f'{number:03d}', when, ('morning' if when.hour == 7 else 'evening')
 
 
 def scheduled(now):
     local = now.astimezone(BJ)
-    if not START <= local.date() < END:
-        return None
-    # A reboot may catch up within the following three hours, never bill stale jobs.
-    for i, hour in enumerate((7, 19)):
-        if hour <= local.hour < hour + 3:
-            return f'{10 + (local.date()-START).days*2 + i:03d}', ('morning', 'evening')[i]
+    for number, when, slot in slots():
+        if when <= local < when + timedelta(hours=3):
+            return number, slot
     return None

@@ -1,0 +1,32 @@
+[Unit]
+Description=HotDay trial edition and private email delivery
+Wants=network-online.target
+Requires=hotday-receipts.socket hotday-billing.service
+After=hotday-billing.service hotday-receipts.socket network-online.target
+StartLimitIntervalSec=7200
+StartLimitBurst=2
+
+[Service]
+Type=exec
+User=hotdaypress
+Group=hotdaypress
+WorkingDirectory=/opt/hotday-press/app
+EnvironmentFile=/etc/hotday-press/runtime
+EnvironmentFile=/etc/hotday-press/secrets
+LoadCredential=mail:/etc/hotday-press/cloudflare.json
+ExecStartPre=/opt/hotday-press/.venv/bin/python -B -m deploy.press.check
+ExecStart=/opt/hotday-press/.venv/bin/python -u -m hotrank.press.trial
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hotday-press
+MemoryMax=2400M
+CPUQuota=170%
+Nice=8
+RuntimeMaxSec=75min
+TimeoutStopSec=30s
+Restart=on-failure
+RestartSec=180s
+RestartPreventExitStatus=78

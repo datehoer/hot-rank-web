@@ -13,7 +13,7 @@ from pypdf import PdfReader
 
 from .mail_preview import preview_message
 from .records import read, write
-from .trial_schedule import BJ, scheduled
+from .trial_schedule import BJ, NUMBERS, scheduled
 
 SENDER = 'newsletter@email.hotday.uk'
 RELAY = 'hotday-press-week-20261219.datehoer.workers.dev'
@@ -51,22 +51,22 @@ def check(cfg):
 
 
 def weekly(home):
-    rows = {p.parent.name: read(p) for p in (home/'issues').glob('0[12][0-9]/metrics.json')
-            if 10 <= int(p.parent.name) <= 23}
+    rows = {p.parent.name: read(p) for p in (home/'issues').glob('[0-9][0-9][0-9]/metrics.json')
+            if int(p.parent.name) in NUMBERS}
     ready = [x for x in rows.values() if x['status'] == 'ready']
     mean = sum(x['elapsed_s'] for x in ready)/max(1, len(ready))/60
     total = sum(x['usd'] for x in rows.values())
     pending = sum(x['pending'] for x in rows.values())
     lines = ['一周试运行小结', f'计划 14 期，已制作 {len(ready)} 期，平均耗时 {mean:.1f} 分钟。',
-             f'已核模型费用共 ${total:.6f}，待核 {pending} 笔。009 不计入。']
-    for n in range(10, 24):
+             f'已核模型费用共 ${total:.6f}，待核 {pending} 笔。仅统计本轮。']
+    for n in NUMBERS:
         number = f'{n:03d}'
         if number not in rows:
             lines.append(f'{number}　无制作记录')
             continue
         x = rows[number]
         status = STATUS.get(x['delivery'], '待核实') if x['status']=='ready' else '制作未完成'
-        if n == 23:
+        if n == NUMBERS[-1]:
             status = '本期，投递结果另记'
         lines.append(f"{number}　{x['elapsed_s']/60:.1f} 分钟　${x['usd']:.6f}　{status}")
     return lines
@@ -94,12 +94,12 @@ def message(home, metrics, cfg):
     avatar = Path(__file__).with_name('hotday-avatar.png').read_bytes()
     cover = cover_image(pdf)
     return preview_message(digest, metrics, pdf, cover, avatar, cfg['user'], cfg['recipient'],
-                           summary=weekly(home) if number == '023' else ())
+                           summary=weekly(home) if number == f'{NUMBERS[-1]:03d}' else ())
 
 
 def deliver(home, metrics):
     n = metrics['number']
-    if not (n in {f'{i:03d}' for i in range(10, 24)} and metrics['status'] == 'ready'
+    if not (n in {f'{i:03d}' for i in NUMBERS} and metrics['status'] == 'ready'
             and scheduled(datetime.fromisoformat(metrics['cutoff'])) == (n, metrics['slot'])):
         raise ValueError('only verified scheduled trial editions may be mailed')
     folder = home/'issues'/n

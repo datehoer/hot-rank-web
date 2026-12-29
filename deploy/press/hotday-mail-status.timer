@@ -1,0 +1,15 @@
+[Unit]
+Description=HotDay delivery receipts for editions 024-037 (Beijing time)
+
+[Timer]
+OnCalendar=2026-12-28 19..23:20,50:00 Asia/Shanghai
+OnCalendar=2026-12-29..31 07..11,19..23:20,50:00 Asia/Shanghai
+OnCalendar=2027-01-01..03 07..11,19..23:20,50:00 Asia/Shanghai
+OnCalendar=2027-01-04 07..11:20,50:00 Asia/Shanghai
+OnCalendar=2027-01-04 19:20:00 Asia/Shanghai
+Persistent=true
+AccuracySec=20s
+Unit=hotday-mail-status.service
+
+[Install]
+WantedBy=timers.target

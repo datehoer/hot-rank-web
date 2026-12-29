@@ -1,0 +1,18 @@
+[Unit]
+Description=Read the receipts for one batch of HotDay request IDs
+
+[Service]
+DynamicUser=yes
+LoadCredential=billing:/run/hotday-billing/billing
+ExecStart=/opt/hotday-press/.venv/bin/python -IB /opt/hotday-press/app/deploy/press/receipts.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=20
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+IPAddressDeny=any
+IPAddressAllow=localhost

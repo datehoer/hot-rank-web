@@ -1,0 +1,17 @@
+[Unit]
+Description=Prepare private HotDay receipt lookup during publication
+After=docker.service
+Requires=docker.service
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+UMask=0077
+RuntimeDirectory=hotday-billing
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/python3 -IB /opt/hotday-press/app/deploy/press/billing_config.py
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes

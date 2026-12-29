@@ -69,7 +69,18 @@ def _unique_fields(pairs):
     return fields
 
 
+# Installed only by the scheduled single-issue process, shared by its worker threads.
+meter = None
+
+
 def _post(path, payload):
+    if meter is None:
+        return _exchange(path, payload, {})
+    with meter.request(payload) as event:
+        return _exchange(path, payload, event)
+
+
+def _exchange(path, payload, event):
     try:
         base, key = _credentials(path, payload.get('model'))
         request = Request(base + path, json.dumps(payload, ensure_ascii=False).encode(),
@@ -77,10 +88,13 @@ def _post(path, payload):
         timeout = 300 if path == '/images/generations' or payload.get('model') in _BANANA else 120
         with build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
             request_id = response.headers.get('X-Oneapi-Request-Id') or response.headers.get('X-Request-Id', '')
+            event['request_id'] = request_id
             if path == '/chat/completions':
                 return request_id, json.load(response, object_pairs_hook=_unique_fields)
             return request_id, _read(response)
     except HTTPError as exc:
+        event['request_id'] = (exc.headers or {}).get('X-Oneapi-Request-Id', '')
+        event['http'] = exc.code
         exc.close()
         raise ModelError(f'HTTP {exc.code}') from None
     except (HTTPException, URLError, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:

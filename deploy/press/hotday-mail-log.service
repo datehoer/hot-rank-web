@@ -1,0 +1,20 @@
+[Unit]
+Description=Fetch HotDay email delivery events in isolation
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=openclaw
+Group=hotdaypress
+EnvironmentFile=/etc/hotday-press/analytics
+ExecStart=/usr/bin/python3 -IB /opt/hotday-press/app/deploy/press/mail_log.py
+StateDirectory=hotday-mail-log
+StateDirectoryMode=0750
+UMask=0077
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/openclaw/.config/.wrangler
+PrivateTmp=yes
+NoNewPrivileges=yes
+TimeoutStartSec=100

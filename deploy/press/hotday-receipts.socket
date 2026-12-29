@@ -1,0 +1,11 @@
+[Unit]
+StopWhenUnneeded=yes
+Description=HotDay private receipt socket for the one-week trial
+
+[Socket]
+ListenStream=/run/hotday-receipts.sock
+SocketUser=hotdaypress
+SocketMode=0600
+Accept=yes
+MaxConnections=3
+RemoveOnStop=yes

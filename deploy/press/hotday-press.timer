@@ -1,0 +1,15 @@
+[Unit]
+Description=HotDay 14 editions 024-037 (Beijing time)
+
+[Timer]
+OnCalendar=2026-12-28 19:00:00 Asia/Shanghai
+OnCalendar=2026-12-29..31 07,19:00:00 Asia/Shanghai
+OnCalendar=2027-01-01..03 07,19:00:00 Asia/Shanghai
+OnCalendar=2027-01-04 07:00:00 Asia/Shanghai
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=true
+Unit=hotday-press.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=Reconcile HotDay delivery and cost records without sending
+Wants=hotday-mail-log.service
+Requires=hotday-receipts.socket hotday-billing.service
+After=hotday-mail-log.service hotday-receipts.socket hotday-billing.service
+
+[Service]
+Type=oneshot
+User=hotdaypress
+Group=hotdaypress
+WorkingDirectory=/opt/hotday-press/app
+ExecStart=/opt/hotday-press/.venv/bin/python -B -m hotrank.press.trial_status
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/hotday-press

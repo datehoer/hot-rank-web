@@ -1,0 +1,15 @@
+[Unit]
+Description=HotDay alerts for editions 024-037 (Beijing time)
+
+[Timer]
+OnCalendar=2026-12-28 19..23:02/5:00 Asia/Shanghai
+OnCalendar=2026-12-29..31 07..11,19..23:02/5:00 Asia/Shanghai
+OnCalendar=2027-01-01..03 07..11,19..23:02/5:00 Asia/Shanghai
+OnCalendar=2027-01-04 07..11:02/5:00 Asia/Shanghai
+OnCalendar=2027-01-04 19:25,30,35:00 Asia/Shanghai
+Persistent=true
+AccuracySec=15s
+Unit=hotday-press-alert.service
+
+[Install]
+WantedBy=timers.target
