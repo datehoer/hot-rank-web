@@ -6,6 +6,7 @@ from runpy import run_path
 from urllib.parse import unquote, urlsplit
 
 from . import charts, quantities
+from .layout.typography import sanitize
 
 SKILL = Path(__file__).resolve().parents[2] / 'skills' / 'hotday-writing'
 PROSE = run_path(str(SKILL / 'scripts' / 'check_prose.py'))
@@ -459,11 +460,13 @@ def merge_revision(story, findings, patch):
 
 def checked_story(rows, data, *, classic=False):
     def plain(value):
-        if (not isinstance(value, str) or not value.strip()
+        if (not isinstance(value, str)
                 or re.search(r'[\x00-\x1f\ufffd]|https?://|\*\*|\x60{3}', value)):
             raise ValueError('invalid plain text')
-        # Font substitution for the nonbreaking hyphen breaks PDF text extraction.
-        return value.strip().replace('\u2011', '-')
+        cleaned = sanitize(value)
+        if not cleaned:
+            raise ValueError('invalid plain text')
+        return cleaned
 
     if not isinstance(data, dict) or not isinstance(data.get('paragraphs'), list) or not data['paragraphs']:
         raise ValueError('missing article')

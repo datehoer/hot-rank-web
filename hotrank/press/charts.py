@@ -1,6 +1,7 @@
 """Data graphics are optional. Reject a whole graphic if any row lacks support."""
 from decimal import Decimal
 import re
+from .layout.typography import sanitize
 from .quantities import MONEY, NUMBER, START, amounts, normalized, numeric
 
 # Unscaled numbers only. The value and its unit must travel together in the
@@ -136,8 +137,11 @@ def inspect(chart, evidence, sources):
     title, unit, note = chart.get('title'), chart.get('unit'), chart.get('note', '')
     if not _clean(title, 32) or not _clean(unit, 8) or not _clean(note, 55, True):
         return stop('caption')
-    unit = unit.strip().replace('％', '%')
-    result = dict(title=title.strip(), unit=unit, note=note.strip(), kind=chart['kind'], rows=[])
+    unit = sanitize(unit).replace('％', '%')
+    clean_title = sanitize(title)
+    if not clean_title or not unit:
+        return stop('caption')
+    result = dict(title=clean_title, unit=unit, note=sanitize(note), kind=chart['kind'], rows=[])
     labels = set()
     for index, row in enumerate(rows, 1):
         check = dict(index=index, status='row')
@@ -146,9 +150,11 @@ def inspect(chart, evidence, sources):
             continue
         label, ref = row.get('label'), row.get('ref')
         value = numeric(row.get('value'))
-        if not _clean(label, 16) or label.strip() in labels or not value or len(value) > 12:
+        if not _clean(label, 16) or not value or len(value) > 12:
             continue
-        label = label.strip()
+        label = sanitize(label)
+        if not label or label in labels:
+            continue
         labels.add(label)
         check.update(label=label, ref=ref, value=value, unit=unit)
         if type(ref) is not int or not 1 <= ref <= len(evidence) or evidence[ref - 1]['source'] not in sources:

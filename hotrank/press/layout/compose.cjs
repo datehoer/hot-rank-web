@@ -101,33 +101,6 @@ module.exports = async function compose(issue) {
   const coverSection = articles[0].section;
   add(feature, 'div', 'eyebrow', coverSection === '封面故事' ? coverSection : '封面故事　／　' + coverSection);
   const headline = link(feature, '#story-1', articles[0].title, 'headline');
-  // Prefer a natural clause boundary when a headline needs two lines.
-  const clause = articles[0].title.match(/^(.{5,16}[，：？,] ?)(.{4,16})$/u);
-  if (clause && box(headline).height > parseFloat(getComputedStyle(headline).lineHeight) * 1.5) {
-    headline.replaceChildren(clause[1], document.createElement('br'), clause[2]);
-  }
-  // Balanced wrapping can put 美 and 元 on different lines. Keep short
-  // amounts together without changing the searchable text of the headline.
-  for (const node of Array.from(headline.childNodes)) {
-    if (node.nodeType !== Node.TEXT_NODE) continue;
-    const amountPattern = /\d[\d.,]{0,8} ?(?:亿|万)?(?:美元|欧元|英镑|日元|人民币|%|％)/gu;
-    const divided = Array.from(node.data.matchAll(amountPattern)).some(match => {
-      const range = document.createRange();
-      range.setStart(node, match.index);
-      range.setEnd(node, match.index + match[0].length);
-      const rects = range.getClientRects();
-      return rects.length && rects[rects.length - 1].top - rects[0].top > 20;
-    });
-    if (!divided) continue;
-    const pieces = node.data.split(new RegExp('(' + amountPattern.source + ')', 'u'));
-    node.replaceWith(...pieces.map((text, i) => {
-      if (i % 2 === 0) return text;
-      const amount = add(null, 'span', '', text);
-      amount.style.whiteSpace = 'nowrap';
-      return amount;
-    }));
-  }
-  scale(headline, art ? 147 : 280, 22);
   if (!art && articles[0].deck) {
     const deck = add(feature, 'div', 'cover-deck', articles[0].deck);
     if (box(deck).height > 130) deck.remove(); // Full deck always appears in the article.
@@ -148,15 +121,8 @@ module.exports = async function compose(issue) {
   }
   const room = () => {
     const last = col.lastElementChild;
-    return last ? box(col).bottom - box(last).bottom - parseFloat(getComputedStyle(last).marginBottom)
-                : box(col).height;
+    return last ? box(col).bottom - box(last).bottom : box(col).height;
   };
-  function fits(el) {
-    col.append(el);
-    const ok = room() >= -0.1;
-    el.remove();
-    return ok;
-  }
   function chartBlock(data, index) {
     const figure = add(null, 'figure', 'chart ' + data.kind);
     figure.dataset.paragraph = 'chart-' + index;
@@ -165,19 +131,42 @@ module.exports = async function compose(issue) {
     if (data.unit) add(caption, 'small', '', '单位　' + data.unit);
     const rows = add(figure, 'div', 'chart-rows');
     const values = data.rows.map(row => Number(row.value));
-    if (data.matrix) {
+    const svg = (parent, tag, attrs) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [key, val] of Object.entries(attrs)) node.setAttribute(key, val);
+      parent.append(node);
+      return node;
+    };
+    if (data.kind === 'donut') {
+      const total = values.reduce((a, b) => a + b, 0);
+      const plot = svg(rows, 'svg', {viewBox: '0 0 100 100', 'aria-hidden': 'true'});
+      const legend = add(rows, 'div', 'legend');
+      let offset = 0;
+      for (const [i, row] of data.rows.entries()) {
+        const length = 100 * values[i] / total;
+        svg(plot, 'circle', {cx: 50, cy: 50, r: 38, fill: 'none', pathLength: 100,
+          'stroke-width': 21, 'stroke-dasharray': length + ' ' + (100 - length),
+          'stroke-dashoffset': -offset, transform: 'rotate(-90 50 50)'});
+        offset += length;
+        const item = add(legend, 'div', 'chart-row');
+        add(item, 'span', '', row.label);
+        add(item, 'strong', '', row.display);
+      }
+    } else if (data.kind === 'column') {
+      const high = Math.max(...values);
+      for (const [i, row] of data.rows.entries()) {
+        const item = add(rows, 'div', 'column-item');
+        const plot = add(item, 'div', 'column-plot');
+        add(plot, 'i').style.height = (100 * values[i] / high) + '%';
+        add(item, 'span', '', row.label);
+        add(item, 'strong', '', row.display);
+      }
+    } else if (data.matrix) {
       for (const [i, cells] of data.matrix.entries()) {
         const row = add(rows, 'div', 'chart-row matrix' + (i === 0 ? ' columns' : ''));
         for (const [j, text] of cells.entries()) add(row, j ? 'strong' : 'span', '', text);
       }
     } else if (data.kind === 'line') {
-      // Year spacing was validated before printing. Preserve the raw data in searchable text.
-      const svg = (parent, tag, attrs) => {
-        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-        for (const [key, val] of Object.entries(attrs)) node.setAttribute(key, val);
-        parent.append(node);
-        return node;
-      };
       const plot = svg(rows, 'svg', {viewBox: '0 0 320 88', 'aria-hidden': 'true'});
       const low = Math.min(...values), high = Math.max(...values);
       const points = values.map((v, j) => [
@@ -226,71 +215,36 @@ module.exports = async function compose(issue) {
       nextColumn();
     }
   }
-  function fitsOpening(fragment) {
-    col.append(fragment);
-    const enough = box(fragment).height >= parseFloat(getComputedStyle(fragment).lineHeight) * 2.9;
-    fragment.remove();
-    return enough;
-  }
-  function begin(s, n, image, refs, figure) {
-    const length = s.paragraphs.join('').length;
+  function begin(s, n, image) {
     const heading = add(null, 'header');
     heading.id = 'story-' + n;
     const label = add(heading, 'div', 'label');
     add(label, 'span', '', s.section);
     add(label, 'i', '', pad(n));
     add(heading, 'h2', '', s.title);
-    if (s.deck) {
-      const deck = add(heading, 'div', 'deck', s.deck);
-      if (illustrated) {
-        deck.style.textWrap = 'balance';
-        deck.style.textAlign = 'left';
-      }
-    }
+    if (s.deck) add(heading, 'div', 'deck', s.deck);
     for (;;) {
       const empty = !col.firstChild;
-      const wide = empty && col === grid.firstChild && (n === 1 || length > 650 || s.section === '最后一页');
-      heading.className = wide ? 'lead' : length < 550 ? 'mini' : '';
+      const wide = empty && col === grid.firstChild;
+      heading.className = wide ? 'lead' : '';
       if (wide) page.insertBefore(heading, grid);
       else col.append(heading);
       if (image) {
         if (illustrated) image.style.maxHeight = '330px';
         col.append(image);
       }
-      if (n === articles.length && image && length < 900 && !figure) {
-        // When only a few lines would spill, reduce the illustration on this
-        // page and keep its aspect ratio. Never shrink the article type.
-        const trial = s.paragraphs.map(text => add(col, 'p', '', text));
-        col.append(refs);
-        const limit = Math.floor(box(image).height + room());
-        if (room() < 0 && limit >= (illustrated ? 210 : 126)) image.style.maxHeight = limit + 'px';
-        trial.forEach(p => p.remove());
-        refs.remove();
+      // Keep the heading and opening illustration with their first text.
+      // Ordinary paragraphs can use even the last line in a column.
+      const probe = paragraph(col, s, 0);
+      const line = parseFloat(getComputedStyle(probe).lineHeight);
+      const minimum = image ? 3 : probe.classList.contains('drop') ? 2 : 1;
+      const needed = Math.min(box(probe).height, minimum * line);
+      const space = () => box(col).bottom - box(probe).top;
+      if (illustrated && image && !empty && space() < needed) {
+        image.style.maxHeight = Math.max(210, Math.floor(box(image).height + space() - needed)) + 'px';
       }
-      const probe = add(col, 'p', '', s.paragraphs[0]);
-      const keepChart = figure && s.paragraphs.length === 1 && !empty && box(probe).height < 245;
-      if (keepChart) col.append(figure);
-      if (s.paragraphs.length === 1) col.append(refs);
-      // Reserve room for a real paragraph fragment beneath an opening illustration.
-      // A new column gets a fresh full-size image, even after a failed fit here.
-      if (illustrated && image && room() < 0 && !empty) {
-        const available = box(col).bottom - box(probe).top;
-        const needed = !keepChart && s.paragraphs[0].length >= 48
-          ? Math.min(-room(), 155 - available) : -room();
-        if (needed > 0) image.style.maxHeight = Math.max(210, Math.floor(box(image).height - needed)) + 'px';
-      }
-      let ok = room() >= -0.1;
-      const canSplit = !keepChart && s.paragraphs[0].length >= 48 && box(col).bottom - box(probe).top >= 104;
+      const ok = space() + .1 >= needed;
       probe.remove();
-      figure?.remove();
-      refs.remove();
-      if (!ok && canSplit) {
-        // Use the same punctuation and widow rules as the actual column split.
-        if (illustrated && image) {
-          const fragment = split(probe);
-          ok = fragment && fitsOpening(fragment);
-        } else ok = true;
-      }
       if (ok) return;
       heading.remove();
       image?.remove();
@@ -299,127 +253,98 @@ module.exports = async function compose(issue) {
     }
   }
 
-  // A paragraph may span any number of columns, even with no punctuation.
-  // Choose a nearby sentence break when possible, otherwise a grapheme boundary.
-  const segmenter = new Intl.Segmenter('zh', {granularity: 'grapheme'});
+  // Vary the accent by edition, but keep every measurement and reprint identical.
+  // Pick at most one long opener per four stories, with no adjacent initials.
+  const initials = new Set();
+  let previous = -2;
+  for (let start = 0; start < articles.length; start += 4) {
+    const candidates = articles.slice(start, start + 4).filter((story, j) =>
+      start + j > previous + 1 && story.paragraphs.join('').length >= 550 &&
+      story.paragraphs[0].length >= 64 && /^(?!一)\p{Script=Han}/u.test(story.paragraphs[0]));
+    if (!candidates.length) continue;
+    let seed = start;
+    for (const c of number + ':' + candidates.map(s => s.id).join(',')) {
+      seed = (Math.imul(seed, 31) + c.charCodeAt(0)) >>> 0;
+    }
+    const chosen = candidates[seed % candidates.length];
+    initials.add(chosen);
+    previous = articles.indexOf(chosen);
+  }
+  // One text node. Let the browser wrap Han characters and Latin words.
+  function paragraph(parent, story, index) {
+    return add(parent, 'p', !index && initials.has(story) ? 'drop' : '', story.paragraphs[index]);
+  }
+
+  // Consume every complete line that fits, including single-line fragments.
   function split(p) {
-    const text = p.textContent;
-    if (room() < 60 && col.lastElementChild) return null;
-    const cuts = Array.from(segmenter.segment(text.slice(0, 4096)), v => v.index);
-    const fragment = p.cloneNode(false);
-    let lo = 0, hi = cuts.length;
-    while (hi - lo > 1) {
-      const mid = Math.floor((lo + hi) / 2);
-      fragment.textContent = text.slice(0, cuts[mid]);
-      if (fits(fragment)) lo = mid;
+    col.append(p);
+    const line = parseFloat(getComputedStyle(p).lineHeight);
+    const {top} = box(p);
+    const available = box(col).bottom - top;
+    const count = Math.floor((available + .1) / line);
+    if (count < 1) {
+      p.remove();
+      return null;
+    }
+    const node = p.firstChild;
+    const range = document.createRange();
+    const bottom = top + count * line;
+    let lo = 0, hi = node.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      range.setStart(node, mid);
+      range.setEnd(node, mid + 1);
+      const rect = range.getBoundingClientRect();
+      if ((rect.top + rect.bottom) / 2 < bottom) lo = mid + 1;
       else hi = mid;
     }
-    // Avoid a lone final line and a line that begins with closing punctuation.
-    lo = Math.min(lo, cuts.length - 24);
-    if (lo < 24) return null;
-    // A decimal point is not a sentence boundary. Keep figures such as
-    // 9.5% and 2,000 together when manually spilling into another column.
-    const inFigure = i => /[0-9.,]/.test(text[cuts[i] - 1]) &&
-      /[0-9%％]/.test(text[cuts[i]]);
-    // CSS cannot protect a word when we turn a paragraph into two DOM
-    // nodes. The fit probe can end inside a word even when the real line
-    // would wrap the entire word. Exclude those boundaries before slicing.
-    let boundary = i => !inFigure(i);
-    if (compact) {
-      const spans = [];
-      for (const m of text.matchAll(/[A-Za-z0-9]+(?:[.,'’\u2010\u2011-][A-Za-z0-9]+)*[%％]?/gu)) {
-        if (m.index > cuts[lo]) break;
-        if (m[0].length > 1) spans.push([m.index, m.index + m[0].length]);
-      }
-      boundary = i => {
-        const offset = cuts[i];
-        return !spans.some(([a,b]) => a < offset && offset < b) &&
-          !/[”’）》」』】。，！？、；：,.!?;:%％]/u.test(text.slice(offset).trimStart()[0] || '') &&
-          !/[“‘（《「『【]/u.test(text.slice(0, offset).trimEnd().at(-1) || '');
-      };
-    }
-    const nearby = Math.max(24, lo - 32);
-    for (let i = lo; i >= nearby; i--) {
-      if (boundary(i) && /[。！？，、；：.?!,; ]/.test(text[cuts[i] - 1]) && !/[”’）》」]/.test(text[cuts[i]])) {
-        lo = i;
-        break;
-      }
-    }
-    const fitted = lo;
-    while (lo > 0 && (!boundary(lo) || /[”’）》」。，！？、；：,.!?]/.test(text[cuts[lo]]))) lo--;
-    // A token longer than an entire column still has to make progress.
-    if (compact && !lo && !col.firstChild) lo = fitted;
-    if (!lo) return null;
-    fragment.textContent = text.slice(0, cuts[lo]);
-    if (!fits(fragment)) return null;
-    p.textContent = text.slice(cuts[lo]);
+    p.remove();
+    if (!lo || lo === node.length) return null;
+    const fragment = p.cloneNode(false);
+    fragment.textContent = node.substringData(0, lo);
+    fragment.classList.add('unfinished');
+    node.deleteData(0, lo);
     p.className = 'continued';
     return fragment;
   }
 
-  // Leave the final scene in one column. On a dedicated closing page prefer
-  // a natural paragraph break, balancing the left illustration with the right text.
-  function closingBreak(story, refs) {
-    const left = col, right = col.nextElementSibling;
-    if (!right || right.firstChild || story.paragraphs.length > 12) return -1;
-    const trial = story.paragraphs.map(text => add(right, 'p', '', text));
-    right.append(refs);
-    let best = -1, difference = Infinity;
-    for (let i = 1; i < trial.length; i++) {
-      left.append(trial[i-1]);
-      col = left;
-      const a = room();
-      if (a < 0) break;
-      col = right;
-      const b = room();
-      if (b >= 0 && Math.abs(a-b) < difference) {
-        best = i;
-        difference = Math.abs(a-b);
-      }
-    }
-    trial.forEach(p => p.remove());
-    refs.remove();
-    col = left;
-    return best;
-  }
-
   nextColumn();
   for (const [i, story] of articles.entries()) {
-    if (i && i === articles.length - 1 && story.section === '最后一页' && grid.querySelector('p')) {
-      col = grid.lastElementChild;
-      nextColumn();
-      // Reserve the full text size and tighten only the whitespace on long endings.
-      if (story.paragraphs.join('').length > 560) page.classList.add('long-closing');
-    }
     const refs = add(null, 'div', 'sources', '原文　');
     for (const [j, source] of story.sources.entries()) {
       if (j) refs.append(' · ');
       link(refs, source.url, source.name + (source.date ? ' ' + source.date : ''));
     }
     const figure = story.chart && chartBlock(story.chart, i);
-    begin(story, i + 1, images[i], refs, figure);
-    const turn = illustrated && i === articles.length - 1 && story.section === '最后一页' &&
-      !figure && images[i] && page.querySelector('.lead') ? closingBreak(story, refs) : -1;
+    begin(story, i + 1, images[i]);
     const start = pages.length;
     const single = story.paragraphs.length === 1;
     const chartAfter = Math.max(1, Math.min(story.chart_after || 2, story.paragraphs.length - 1));
-    for (const [j, text] of story.paragraphs.entries()) {
-      if (j === turn) nextColumn();
-      const p = add(null, 'p', '', text);
+    for (const j of story.paragraphs.keys()) {
+      const p = paragraph(null, story, j);
       p.dataset.paragraph = i + '-' + j;
       const last = j === story.paragraphs.length - 1 && !(figure && single);
       for (;;) {
         col.append(p);
         if (last) col.append(refs);
         if (room() >= -0.1) break;
+        // Fit a near miss with a small reduction in leading when possible.
+        if (compact && room() >= -38 && !col.classList.contains('snug')) {
+          col.classList.add('snug');
+          if (room() >= -0.1) break;
+          col.classList.remove('snug');
+        }
+        if (last) {
+          refs.remove();
+          if (room() >= -0.1) {
+            nextColumn();
+            col.append(refs);
+            if (room() < -0.1) throw Error('来源超出版心 ' + story.id);
+            break;
+          }
+        }
         p.remove();
-        refs.remove();
-        // Do not strand a short source paragraph, or half of the sentence
-        // that explains a chart, on the far side of a column break.
-        const beforeChart = figure && j + 1 === chartAfter;
-        const keepWhole = compact && ((last && !figure) || beforeChart) && text.length <= 90 &&
-          col.firstChild && !col.lastElementChild.matches('header,img') && !p.classList.contains('continued');
-        const fragment = keepWhole ? null : split(p);
+        const fragment = split(p);
         if (fragment) col.append(fragment);
         else if (!col.firstChild || col.lastElementChild.matches('header,img')) {
           throw Error('段落或来源超出版心 ' + story.id);
@@ -428,10 +353,29 @@ module.exports = async function compose(issue) {
       }
       if (figure && j + 1 === chartAfter) placeChart(figure, single ? refs : null, story.id);
     }
-    toc.push({id: story.id, start, end: pages.length});
+    toc.push({id: story.id, start, end: pages.length,
+      ...(initials.has(story) ? {drop_cap: true} : {})});
   }
 
-  // Insert the contents after real folios are known. Each row can wrap.
+  // Avoid stretching short lines immediately before a long name or English
+  // word. Alignment only changes spacing, never the break positions.
+  if (compact) {
+    const range = document.createRange();
+    for (const p of root.querySelectorAll('.col p')) {
+      range.selectNodeContents(p);
+      const rect = box(p), style = getComputedStyle(p);
+      const line = parseFloat(style.lineHeight), em = parseFloat(style.fontSize);
+      const right = new Map();
+      for (const r of range.getClientRects()) {
+        const row = Math.floor(((r.top + r.bottom) / 2 - rect.top) / line);
+        right.set(row, Math.max(right.get(row) || 0, r.right));
+      }
+      if (!p.classList.contains('unfinished')) right.delete(Math.round(rect.height / line) - 1);
+      if (Array.from(right.values()).every(x => rect.right - x <= em * 2.4)) p.classList.add('even');
+    }
+  }
+
+  // Measure naturally wrapped contents rows after real folios are known.
   const contents = [];
   let list;
   function newContents() {
@@ -451,15 +395,9 @@ module.exports = async function compose(issue) {
   const rows = toc.map((entry, i) => {
     const row = link(list, '#story-' + (i + 1), '', 'toc-row');
     add(row, 'i', '', pad(i + 1));
-    const title = add(row, 'b', '', articles[i].title);
+    add(row, 'b', '', articles[i].title);
     add(row, 'small', '', articles[i].section);
     add(row, 'strong', '', pad(entry.start));
-    const clause = title.textContent.match(/^(.{6,24}[，：？,] ?)(.{5,24})$/u);
-    if (clause && box(title).height > parseFloat(getComputedStyle(title).lineHeight) * 1.5) {
-      const height = box(title).height;
-      title.replaceChildren(clause[1], document.createElement('br'), clause[2]);
-      if (box(title).height > height) title.textContent = articles[i].title;
-    }
     return row;
   });
   // Use measured row heights, not a fixed count. Among page breaks with the
@@ -543,6 +481,8 @@ module.exports = async function compose(issue) {
     const lines = el => Math.round(box(el).height / parseFloat(getComputedStyle(el).lineHeight));
     toc[0].cover_lines = lines(headline);
     for (const [i, entry] of toc.entries()) {
+      entry.title_lines = lines(document.querySelector('#story-' + (i + 1) + ' h2'));
+      entry.toc_title_lines = lines(rows[i].querySelector('b'));
       if (images[i]) entry.image_page = pages.indexOf(images[i].closest('section')) + 1;
       if (illustrated && images[i]) {
         const opening = images[i].nextElementSibling;
@@ -554,14 +494,6 @@ module.exports = async function compose(issue) {
       }
       const parts = pages[entry.end - 1].querySelectorAll('p[data-paragraph^="' + i + '-"]');
       entry.end_lines = Array.from(parts).reduce((total, p) => total + lines(p), 0);
-    }
-    for (const [i, p] of pages.entries()) {
-      for (const part of p.querySelectorAll('p.continued')) {
-        if (lines(part) === 1) {
-          const story = Number(part.dataset.paragraph.split('-')[0]);
-          toc[story].lonely_line_page ??= i + 1;
-        }
-      }
     }
   }
   const readback = pages.map(p => ({

@@ -3,6 +3,7 @@ import json
 import re
 
 from . import briefing, copydesk, gateway
+from .layout.typography import sanitize
 
 
 _BRIEFS = {
@@ -47,10 +48,13 @@ def _material(lines):
 
 
 def _plain(text):
-    if (not isinstance(text, str) or not text.strip() or copydesk._SECRET.search(text)
+    if (not isinstance(text, str) or copydesk._SECRET.search(text)
             or _LINK.search(text) or re.search(r'[\x00-\x1f\ufffd<>\x60]|\*\*|www\.', text, re.I)):
         raise ValueError('invalid chief text')
-    return text.strip().replace('\u2011', '-')
+    cleaned = sanitize(text)
+    if not cleaned:
+        raise ValueError('invalid chief text')
+    return cleaned
 
 
 def _evidence(rows, story):

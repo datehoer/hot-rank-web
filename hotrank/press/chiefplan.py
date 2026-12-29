@@ -3,6 +3,7 @@ import json
 import re
 
 from . import briefing, closing, copydesk, editorial, gateway
+from .layout.typography import sanitize
 
 _object, _text, _ints = copydesk._object, copydesk.TEXT, copydesk.INTS
 _int = {'type': 'integer'}
@@ -17,11 +18,14 @@ def _json(obj):
 
 
 def plain(value, limit):
-    if (not isinstance(value, str) or not value.strip() or len(value.strip()) > limit
+    if (not isinstance(value, str)
             or re.search(r'[\x00-\x1f<>\x60\ufffd]|https?://|www\.|\*\*', value, re.I)
             or copydesk._SECRET.search(value)):
         raise ValueError('invalid editorial text')
-    return value.strip().replace('\u2011', '-')
+    cleaned = sanitize(value)
+    if not cleaned or len(cleaned) > limit:
+        raise ValueError('invalid editorial text')
+    return cleaned
 
 
 def excerpt(text, size):

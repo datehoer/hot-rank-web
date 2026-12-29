@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 
 from . import copydesk, coverage, editorial, gateway, layout, pipeline
+from .layout.typography import sanitize
 from .records import read, write, fingerprint
 
 
@@ -15,7 +16,7 @@ def _key(title, text, refs):
     # The print copy normalizes nonbreaking hyphens and trims edge whitespace.
     # Apply exactly those changes when matching the original model response.
     def plain(value):
-        return value.strip().replace('\u2011', '-') if isinstance(value, str) else value
+        return sanitize(value) if isinstance(value, str) else value
     return fingerprint([plain(title), [plain(p) for p in text], refs])
 
 

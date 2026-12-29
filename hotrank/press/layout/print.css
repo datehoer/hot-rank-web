@@ -35,8 +35,7 @@ section > *, .col > * { flex-shrink: 0 }
 }
 .feature { border-top: 2px solid; padding-top: 17px }
 .eyebrow { font: 650 16px/1.4 var(--sans); letter-spacing: .07em; color: var(--red); margin-bottom: 10px }
-.headline { display: block; font: 900 72px/1.17 var(--serif); letter-spacing: -.04em; text-wrap: balance }
-.illustrated .headline { font-size: 49px }
+.headline { display: block; font: 900 49px/1.17 var(--serif) }
 .cover-deck { font: 540 21px/1.55 var(--serif); margin-top: 16px }
 
 .top, .foot { position: absolute; left: 13.5mm; right: 13.5mm; font: 570 13.8px/1.2 var(--sans); letter-spacing: .06em }
@@ -58,21 +57,21 @@ section:nth-child(even) .foot { flex-direction: row-reverse }
   font: 500 17.53px/1.747 var(--serif); text-align: justify; text-justify: inter-ideograph;
   letter-spacing: .002em; margin-bottom: 7.5px;
 }
-.col p + p:not(.continued) { text-indent: 1.72em }
+.col p:not(.continued, .drop) { text-indent: 2em }
+.col p.drop::first-letter { initial-letter: 2; color: var(--red); font-weight: 800; margin-right: .12em }
+/* Iowan Old Style exports the fi ligature as a private-use glyph in PDFs. */
+.col p, header .deck, header h2, .toc-row b, #cover .headline { font-variant-ligatures: none }
 .col img { width: 100%; max-height: 310px; object-fit: contain; margin-bottom: 17px }
 header { border-top: 2.5px solid; padding-top: 10px; margin: 19px 0 15px }
 header:first-child { border: none; margin-top: 0; padding-top: 0 }
 header .label { color: var(--red); font: 620 13.3px/1.36 var(--sans); letter-spacing: .05em; margin-bottom: 8px }
 header .label i { font: italic 22px/1 var(--italic) }
-h2 { font: 850 30px/1.22 var(--serif); letter-spacing: -.046em; text-wrap: balance }
-.mini h2 { font-size: 26px }
-.deck { font: 580 16.2px/1.58 var(--serif); text-align: justify; margin-top: 11px; padding-bottom: 13px; border-bottom: 1px solid #aba899 }
+/* Every article heading keeps the same type, regardless of column width. */
+header h2 { font: 850 30px/1.22 var(--serif) }
+.deck { font: 580 16.2px/1.58 var(--serif); text-align: left; margin-top: 11px; padding-bottom: 13px; border-bottom: 1px solid #aba899 }
 .lead { margin-bottom: 22px }
 .lead .label { font-size: 14.6px; margin-bottom: 13px }
-.lead h2 { font-size: 44px; line-height: 1.19 }
-.long-closing .lead h2 { font-size: 36px }
-.long-closing .col p { line-height: 1.58; margin-bottom: 6px }
-.lead .deck { font-size: 19px; padding-bottom: 17px; line-height: 1.55 }
+.lead .deck { font-size: 18px; padding-bottom: 17px; line-height: 1.55 }
 .sources { font: 500 11.8px/1.65 var(--sans); color: #3d5369; letter-spacing: .015em; margin: 4px 0 9px }
 .sources a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #9eabba }
 
@@ -80,7 +79,7 @@ h2 { font: 850 30px/1.22 var(--serif); letter-spacing: -.046em; text-wrap: balan
   padding: 10px 0 11px; font: 500 13.6px/1.45 var(--sans); font-variant-numeric: tabular-nums }
 .chart:first-child { margin-top: 0 }
 .chart figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 7px }
-.chart figcaption b { font: 760 18px/1.35 var(--serif); color: var(--ink); text-wrap: balance }
+.chart figcaption b { font: 760 18px/1.35 var(--serif); color: var(--ink) }
 .chart figcaption small, .chart-note { color: #4a5763; font: 460 12.5px/1.52 var(--sans) }
 .chart figcaption small { flex-shrink: 0; max-width: 42%; text-align: right }
 .chart-rows { display: grid; grid-template-columns: 1fr max-content; column-gap: 10px }
@@ -112,12 +111,12 @@ h2 { font: 850 30px/1.22 var(--serif); letter-spacing: -.046em; text-wrap: balan
 .toc-title i { font: italic 32px/1 var(--italic); color: var(--red) }
 .toc-list { flex: 1; min-height: 0 }
 .toc-row {
-  display: grid; align-items: baseline; grid-template-columns: 42px 1fr 100px 44px;
+  display: grid; align-items: baseline; grid-template-columns: 42px minmax(0,1fr) 100px 44px;
   gap: 6px; padding: calc(8px + var(--toc-extra, 0px) / 2) 0; border-bottom: 1px solid #bdb7a8;
 }
 .toc-row i { font: italic 23px/1.18 var(--italic); color: var(--red) }
 .toc-row small { font: 500 13.5px/1.6 var(--sans); color: #4b5768; text-align: right }
-.toc-row b { font: 720 20px/1.48 var(--serif); letter-spacing: -.034em; text-wrap: balance }
+.toc-row b { min-width: 0; font: 720 20px/1.48 var(--serif) }
 .toc-row strong { font: italic 23px/1 var(--italic); text-align: right }
 .guide { font: 460 14px/1.63 var(--sans); color: #4a5763; margin-top: 16px }
 
@@ -133,9 +132,32 @@ h2 { font: 850 30px/1.22 var(--serif); letter-spacing: -.046em; text-wrap: balan
 
 /* A long Latin word should leave a short line, never stretch a few Han glyphs. */
 .compact .col p, .compact .deck {
-  text-align: left; text-justify: none; text-wrap: pretty; letter-spacing: normal;
+  text-align: left; text-justify: none; letter-spacing: normal;
   word-break: normal; overflow-wrap: break-word; hyphens: none;
 }
+/* With 24px between the columns each fits 19 full Song type squares. */
+.compact .grid { column-gap: 24px }
+.compact .col p.even { text-align: justify; text-justify: auto }
+.compact .col p.even.unfinished { text-align-last: justify }
 .compact { text-autospace: no-autospace; }
-.compact .news:not(.long-closing) .col p { line-height: 1.72; margin-bottom: 7px; }
-.compact .col p + p:not(.continued) { text-indent: 1.5em; }
+.compact .col p { line-height: 1.72; margin-bottom: 7px }
+.compact .col.snug p { line-height: 1.66; margin-bottom: 5px }
+/* Spacing separates blocks, never reserve it at the foot of a column. */
+.news .grid .col > :last-child { margin-bottom: 0 }
+
+.donut .chart-rows { grid-template-columns: 30% 1fr; align-items: center; column-gap: 18px }
+.donut svg { display: block; width: 100%; stroke: #1b629f }
+.donut circle + circle { stroke: var(--red) }
+.donut .legend { display: grid; grid-template-columns: 1fr max-content; column-gap: 8px }
+.donut .chart-row + .chart-row { border-top: 1px solid #d1cec2 }
+.donut .chart-row span::before {
+  content: ""; display: inline-block; width: .68em; height: .68em;
+  margin-right: .55em; border-radius: 50%; background: #1b629f;
+}
+.donut .chart-row + .chart-row span::before { background: var(--red) }
+.column .chart-rows { display: flex; gap: 0; padding-top: 4px }
+.column-item { flex: 1; display: flex; flex-direction: column; align-items: center; text-align: center }
+.column-plot { display: flex; width: 100%; height: 72px; align-items: end; justify-content: center;
+  border-bottom: 1px solid #716e65; margin-bottom: 5px }
+.column-plot i { display: block; background: #1b629f; width: 44%; max-width: 52px }
+.column-item strong { font-weight: 650; white-space: nowrap }

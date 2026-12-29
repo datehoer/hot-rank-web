@@ -57,6 +57,27 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(story["sources"][0]["date"], "")
         self.assertEqual(story["paragraphs"], article["paragraphs"])
 
+    def test_print_normalization_does_not_rewrite_links_or_image_paths(self):
+        issue = sample()
+        story = issue["articles"][0]
+        story.update(title="东\u200b京・大阪‧地铁", image="东・西.png",
+                     paragraphs=["GPT\u20116.3\u00ad\u2060\ufeff 的试验"])
+        (self.folder / story["image"]).write_bytes(b"\x89PNG\r\n\x1a\n")
+        url = "https://example.org/东・西"
+        story["sources"][0]["url"] = url
+        result = read_issue(self.write(issue))["articles"][0]
+        self.assertEqual(result["title"], "东京·大阪·地铁")
+        self.assertEqual(result["paragraphs"], ["GPT-6.3 的试验"])
+        self.assertEqual(result["sources"][0]["url"], url)
+        self.assertTrue(result["image"].startswith("data:image/png;base64,"))
+        story["title"] = "\u200b\ufeff"
+        with self.assertRaisesRegex(ValueError, "title"):
+            read_issue(self.write(issue))
+
+    def test_production_font_preflight_repairs_ranges_and_individual_glyphs(self):
+        from deploy.press.check_fonts import check_bfrange_restore
+        check_bfrange_restore()
+
     def test_rejects_bad_manuscripts_before_printing(self):
         for patch in ({"paragraphs": []}, {"paragraphs": [""]}, {"sources": []},
                       {"image": "../secret.png"}, {"image": "https://example.org/a.png"}):
@@ -144,6 +165,21 @@ class LayoutTest(unittest.TestCase):
         self.check_dependencies(str(error.exception))
         self.assertIn("段落有遗漏", str(error.exception))
 
+    def test_issue_013_zero_width_spaces_do_not_mask_missing_text(self):
+        from hotrank.press.layout.verify import _clean
+
+        original = "以\u200b\u200b前边缘皮层为目标"
+        for gap in ("  ", "", "\n"):
+            self.assertEqual(_clean(original), _clean(f"以{gap}前边缘皮层为目标"))
+        for changed in ("以边缘皮层为目标", "以  后边缘皮层为目标", "以\u200d前边缘皮层为目标"):
+            self.assertNotEqual(_clean(original), _clean(changed))
+
+        data = sample()
+        data["articles"][0]["paragraphs"][0] = original
+        result = self.cli(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.path.read_text()), data)
+
     def test_searchable_chinese_respects_font_specific_aliases(self):
         try:
             from pypdf import PdfWriter
@@ -168,6 +204,33 @@ class LayoutTest(unittest.TestCase):
                          b'<01> <53C8>\n<02> <53E3>\n<03> <9C7C>\n<04> <8D1D>\n')
         self.assertFalse(self.pdf.exists())
         self.assertFalse((self.folder / "summary.json").exists())
+
+    def test_noto_sc_repairs_issue_010_dragon_only_when_supported_by_manuscript(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+        from hotrank.press.layout.verify import _restore_text
+
+        def text_map(name, text):
+            writer = PdfWriter()
+            page = writer.add_blank_page(width=400, height=500)
+            cmap = DecodedStreamObject()
+            cmap.set_data(b'<01> <2EF0>\n<02> <2EE6>\n')
+            font = DictionaryObject({
+                NameObject('/FontDescriptor'): DictionaryObject({NameObject('/FontName'): NameObject(name)}),
+                NameObject('/ToUnicode'): cmap,
+            })
+            page[NameObject('/Resources')] = DictionaryObject({
+                NameObject('/Font'): DictionaryObject({NameObject('/F1'): font})})
+            _restore_text(writer, {'paragraphs': [text]})
+            return font['/ToUnicode'].get_data()
+
+        name = '/OAAAAA+NotoSerifCJKsc-Regular'
+        original = b'<01> <2EF0>\n<02> <2EE6>\n'
+        self.assertEqual(text_map(name, '比班·基德龙'), b'<01> <9F99>\n<02> <2EE6>\n')
+        self.assertEqual(text_map('/Subset+NotoSansCJKsc-Bold', '龙与鸟'), b'<01> <9F99>\n<02> <9E1F>\n')
+        self.assertEqual(text_map(name, '原文区分龙和⻰'), original)
+        self.assertEqual(text_map(name, '无关的文字'), original)
+        self.assertEqual(text_map('/Other', '比班·基德龙'), original)
 
     def test_sol_illustrated_openings_stay_with_text(self):
         data = sample(6)
@@ -218,6 +281,110 @@ class LayoutTest(unittest.TestCase):
         for word in ('Evolution', 'Nuvion', 'Liquid', 'Intelligent', 'Technologies', '385,200'):
             self.assertEqual(text.count(word), 32, word)
 
+    def test_compact_print_allows_chinese_breaks_but_keeps_latin_words(self):
+        data = sample()
+        data.update(typography='compact', variant='D2 · Sol')
+        line = ('该平台在欧盟有1.89亿用户。巴西运营商Claro接入Muse，'
+                '人工智能助手可以预约上门。画面中出现的人是艾萨克·牛顿。')
+        # Vary the position of the names/amounts relative to the column edge.
+        data['articles'][0]['paragraphs'] = ['甲' * (i % 19) + line for i in range(48)]
+        result = self.cli(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stats = json.loads(result.stdout)
+        self.assertGreater(stats['body_pages'], 1)
+        from pypdf import PdfReader
+        lines = [line.replace(' ', '') for page in PdfReader(self.pdf).pages
+                 for line in page.extract_text().splitlines()]
+        for word in ('1.89', 'Claro', 'Muse'):
+            self.assertEqual(sum(line.count(word) for line in lines), 48, word)
+        for phrase in ('1.89亿', '艾萨克·牛顿'):
+            self.assertLess(sum(line.count(phrase) for line in lines), 48, phrase)
+
+    def test_comparison_forms_and_monthly_trend_survive_pdf_readback(self):
+        data = sample(4)
+        figures = [
+            (["全职就业", "兼职就业"], ["10165500", "4565600"], "人", "按全职和兼职划分"),
+            (["2026年11月", "2026年12月", "2027年1月"], ["6.7", "8.1", "8.5"], "%", ""),
+            (["上调前", "上调后"], ["1.25", "1.5"], "%", ""),
+            (["甲组", "乙组"], ["-1", "1"], "%", ""),
+        ]
+        for article, (labels, values, unit, note) in zip(data["articles"], figures):
+            article["chart"] = dict(kind="bar", unit=unit, title="调查结果", note=note, rows=[
+                dict(label=label, value=value, ref=1) for label, value in zip(labels, values)])
+        result = self.cli(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row["chart_style"] for row in json.loads(result.stdout)["toc"]],
+                         ["donut", "line", "column", "bar"])
+        # Missing months, mixed references and coincidental percentages.
+        data["articles"][1]["chart"]["rows"][-1]["label"] = "2027年2月"
+        data["articles"][0]["chart"]["rows"][1]["ref"] = 2
+        data["articles"][2]["chart"]["rows"][0]["value"] = "98.5"
+        kinds = [a["chart"]["kind"] for a in read_issue(self.write(data))["articles"]]
+        self.assertNotIn("line", kinds)
+        self.assertNotIn("donut", kinds)
+
+    def test_initials_are_selective_single_and_repeatable(self):
+        data = sample(10)
+        data.update(typography="compact", variant="D2 · Sol")
+        for i, story in enumerate(data["articles"]):
+            first = "一次" if i in (0, 4, 8) else "开头"
+            story["paragraphs"] = [first + "大家沿着河岸慢慢走。" * 10] * 6
+        def selected():
+            result = self.cli(data)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [i for i, row in enumerate(json.loads(result.stdout)["toc"]) if row.get("drop_cap")]
+        chosen = selected()
+        self.assertEqual(chosen, selected())
+        self.assertTrue(1 <= len(chosen) <= 3)
+        self.assertFalse(set(chosen) & {0, 4, 8})
+        self.assertTrue(all(b - a >= 2 for a, b in zip(chosen, chosen[1:])))
+
+    def test_illustrated_closing_uses_available_space_even_when_it_crosses_pages(self):
+        data = sample(2)
+        data.update(typography='compact', variant='D2 · Sol')
+        (self.folder / 'square.png').write_bytes(base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
+        first, closing = data['articles']
+        closing.update(section='最后一页', image='square.png',
+                       paragraphs=['在小机场，飞机带着玩偶降落了。' * 5] * 3)
+        for repeats, expected in ((20, 1), (65, 2)):
+            with self.subTest(repeats=repeats):
+                first['paragraphs'] = ['沿着湖岸寻找那艘沉船。' * repeats]
+                result = self.cli(data)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                stats = json.loads(result.stdout)
+                entry = stats['toc'][-1]
+                self.assertEqual(stats['body_pages'], expected)
+                self.assertEqual(entry['start'], 1)
+                self.assertEqual(entry['end'], expected)
+                self.assertEqual(entry['image_page'], 1)
+                self.assertGreaterEqual(entry['image_height_px'], 210)
+
+    def test_closing_uses_the_same_line_breaks_as_an_ordinary_story(self):
+        data = sample()
+        data.update(typography="compact", variant="D2 · Sol")
+        story = data["articles"][0]
+        story["paragraphs"] = ["沿着山坡寻找啃食灌木的山羊。" * 7] * 7
+        compose = layout._run
+        pages = []
+
+        def record(command, payload, **kwargs):
+            result = compose(command, payload, **kwargs)
+            if "readback" in result:
+                pages.append([p["parts"] for p in result["readback"]])
+            return result
+
+        with patch.object(layout, "_run", side_effect=record):
+            for section in ("城市生活", "最后一页"):
+                story["section"] = section
+                render(self.write(data), self.pdf)
+        self.assertEqual(pages[0], pages[1])
+        # The left column ends mid-paragraph instead of moving a whole
+        # paragraph to the right for symmetry.
+        fragments = Counter(key for key, _ in pages[1][0])
+        self.assertEqual(sum(fragments.values()), 8)
+        self.assertEqual(fragments["0-4"], 2)
+
     def test_cli_paginated_issue_and_long_unpunctuated_text(self):
         data = sample(23)
         for article in data["articles"]:
@@ -238,7 +405,38 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(self.pdf.read_bytes().startswith(b"%PDF-"))
         self.assertFalse(list(self.folder.glob(".hotday-*")))
 
-    def test_balanced_wrapped_contents_and_inline_charts(self):
+    def test_titles_wrap_at_the_available_width_without_resizing(self):
+        data = sample(4)
+        data.update(typography="compact", variant="D2 · Sol")
+        titles = ["肯尼亚优步司机为何跑了几单还没钱加油", "十只山羊，一群巡查员",
+                  "阿根廷法院下令拆除前总统的电子脚环",
+                  "纽约通过配送保护法案：亚马逊可保留外包，但不能再替承包商排路线"]
+        for article, title in zip(data["articles"], titles):
+            article["title"] = title
+        result = self.cli(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entries = json.loads(result.stdout)["toc"]
+        self.assertEqual(entries[0]["cover_lines"], 2)
+        self.assertEqual([entry["title_lines"] for entry in entries], [1, 1, 2, 3])
+        self.assertEqual([entry["toc_title_lines"] for entry in entries], [1, 1, 1, 2])
+        from pypdf import PdfReader
+        reader = PdfReader(self.pdf)
+        # Check the actual PDF text size and horizontal/vertical scale,
+        # including full-width, short and long single-column headings.
+        for page, expected in [(0, 49), (1, 20), (2, 30)]:
+            fragments = []
+
+            def visit(text, cm, tm, font, size):
+                if size == expected and text.strip():
+                    self.assertAlmostEqual(abs(cm[0] * tm[0]), abs(cm[3] * tm[3]), places=4)
+                    fragments.append(text)
+
+            reader.pages[page].extract_text(visitor_text=visit)
+            printed = "".join("".join(fragments).split())
+            for title in titles[:1] if page == 0 else titles:
+                self.assertIn(title.replace("，", ","), printed)
+
+    def test_balanced_contents_and_inline_charts(self):
         data = sample(32)
         for i, article in enumerate(data["articles"]):
             if i % 3 == 0:

@@ -16,19 +16,22 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from .typography import compact
+from .typography import compact, sanitize
 
 HERE = Path(__file__).resolve().parent
 # Optional fallback on a Codex desktop. A normal Python/Node install takes priority.
 RUNTIME = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies"
 
 
-def _text(value, key, *, optional=False):
-    if optional and (value is None or isinstance(value, str) and not value.strip()):
+def _text(value, key, *, optional=False, clean=True):
+    if optional and (value is None or isinstance(value, str) and not (sanitize(value) if clean else value.strip())):
         return ""
-    if not isinstance(value, str) or not value.strip() or "\ufffd" in value or "\0" in value:
+    if not isinstance(value, str) or "\ufffd" in value or "\0" in value:
         raise ValueError(f"{key} 必须为非空的纯文本")
-    return value.strip()
+    text = sanitize(value) if clean else value.strip()
+    if not text:
+        raise ValueError(f"{key} 必须为非空的纯文本")
+    return text
 
 
 def _array(value, key):
@@ -40,7 +43,7 @@ def _array(value, key):
 def _image(folder, value):
     if value is None or value == "":
         return None
-    path = (folder / _text(value, "image")).resolve()
+    path = (folder / _text(value, "image", clean=False)).resolve()
     if not path.is_relative_to(folder) or not path.is_file():
         raise ValueError(f"插画须位于刊期目录内且文件存在 {value!r}")
     data = path.read_bytes()
@@ -56,7 +59,7 @@ def _image(folder, value):
 def _source(source):
     if not isinstance(source, dict):
         raise ValueError("来源必须包含原文名称与链接")
-    url = _text(source.get("url"), "source.url")
+    url = _text(source.get("url"), "source.url", clean=False)
     parsed = urlsplit(url)
     host = (parsed.hostname or "").encode("idna").decode("ascii").rstrip(".")
     if (parsed.scheme not in ("https", "http") or not host or parsed.username is not None
@@ -67,6 +70,44 @@ def _source(source):
         raise ValueError(f"原文链接无效 {url!r}")
     return {"name": _text(source.get("name"), "source.name"), "url": url,
             "date": _text(source.get("date"), "source.date", optional=True)}
+
+
+def _trend(rows):
+    """Use equally spaced points only for consecutive calendar periods."""
+    if len(rows) < 3:
+        return False
+    labels = [row["label"] for row in rows]
+    if all(re.fullmatch(r"(?:19|20)\d\d年", label) for label in labels):
+        periods = [int(label[:-1]) for label in labels]
+    elif all(re.fullmatch(r"(?:19|20)\d\d年(?:0?[1-9]|1[0-2])月", label) for label in labels):
+        periods = [12 * int(label[:4]) + int(label[5:-1]) for label in labels]
+    else:
+        return False
+    return all(b == a + 1 for a, b in zip(periods, periods[1:]))
+
+
+def _comparison_style(chart):
+    """Select a print form for verified comparisons without changing the source data."""
+    rows = chart["rows"]
+    labels = [row["label"] for row in rows]
+    values = [float(row["value"]) for row in rows]
+    if _trend(rows) and all(len(r["display"]) * len(rows) <= 35 for r in rows):
+        return "line"
+    # A shared unit or a sum of 100 is not evidence of a partition. Only
+    # draw a ring for explicit complementary counts from a common reference.
+    partitions = ({"全职就业", "兼职就业"}, {"全职", "兼职"}, {"城镇", "农村"},
+                  {"男性", "女性"}, {"境内", "境外"})
+    if (len(rows) == 2 and set(labels) in partitions and chart["unit"] in ("人", "万人")
+            and rows[0]["ref"] == rows[1]["ref"] and min(values) > 0
+            and re.search(r"按.+(?:划分|分类|分组)|构成|组成", chart["note"] + chart["title"])
+            and not re.search(r"变化|新增|增加|减少|增量|净增|重叠|部分群体", chart["note"] + chart["title"])):
+        return "donut"
+    if (len(rows) <= 4 and min(values) >= 0 and max(values) > 0
+            and all(v == 0 or v >= max(values) / 20 for v in values)
+            and all(len(label) <= min(6, 18 // len(rows)) and len(row["display"]) <= 32 // len(rows)
+                    for label, row in zip(labels, rows))):
+        return "column"
+    return "bar"
 
 
 def _chart(value):
@@ -91,11 +132,10 @@ def _chart(value):
     if value["kind"] == "table" and value.get("published_balance") is True:
         note = result["note"].rstrip("。")
         result["note"] = (note + "。" if note else "") + "正文差额取自原文，与表中两项直接相减的结果略有出入。"
-    if value["kind"] == "line":
-        periods = [r["label"] for r in result["rows"]]
-        if (len(periods) < 3 or not all(re.fullmatch(r"(?:19|20)\d\d年", s) for s in periods)
-                or any(int(b[:-1]) != int(a[:-1]) + 1 for a, b in zip(periods, periods[1:]))):
-            raise ValueError("年度趋势图须按时间顺序提供至少三个连续年份")
+    if value["kind"] == "line" and not _trend(result["rows"]):
+        raise ValueError("趋势图须按时间顺序提供至少三个连续年份或连续年月")
+    if value["kind"] == "bar":
+        result["kind"] = _comparison_style(result)
     if value["kind"] == "table" and len(rows) == 4:
         matrix = {}
         for row in result["rows"]:

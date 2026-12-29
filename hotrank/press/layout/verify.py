@@ -28,15 +28,42 @@ def _fonts(obj):
             yield from _fonts(form)
 
 
-def _restore_text(writer):
-    def replace(match, songti):
-        c = chr(int(match[2], 16))
+# Chromium can export the radical code point for a shared glyph (e.g. ⻰
+# instead of 龙 in issue 010). These additional pairs share a glyph in both
+# regular and bold Noto Serif/Sans CJK SC on the print host. NFKC leaves
+# them distinct. Keep the repair in the PDF text map, never in _clean().
+NOTO_SC = dict((
+    "⼾户 ⻜飞 ⻩黄 ⻙韦 ―— ‒– ∕/ 〜～ ‵｀ •‧ …⋯ ⺎兀 㬵胶 "
+    "⺂乛 ⺃乚 ⺅亻 ⺉刂 ⺏尣 ⺐尢 ⺒巳 ⺓幺 ⺔彑 ⺕彐 ⺖忄 ⺘扌 ⺙攵 ⺛旡 ⺞歺 "
+    "⺡氵 ⺣灬 ⺦丬 ⺨犭 ⺭礻 ⺯糹 ⺰纟 ⺱罓 ⺹耂 ⺺肀 ⺾艹 ⻂衤 ⻈讠 ⻌辶 ⻐钅 "
+    "⻑長 ⻒镸 ⻖阝 ⻘青 ⻟飠 ⻠饣 ⻤鬼 ⻦鸟 ⻧卤 ⻪黾 ⻫斉 ⻮齿 ⻯竜 ⻰龙 ⻱龜 ⻲亀"
+).split())
+
+
+def _restore_text(writer, issue=None):
+    original = json.dumps(issue, ensure_ascii=False) if issue else ""
+
+    def mapped_char(c, noto, songti):
+        if noto and c in NOTO_SC and c not in original and NOTO_SC[c] in original:
+            return NOTO_SC[c]
         if not 0x2E80 <= ord(c) < 0x2FE0:
-            return match[0]
+            return c
         # STSongti maps its mouth glyph to U+2F1C. Applying this exception to
         # other fonts would turn, for example, 又回到队里 into 口回到队里.
-        mapped = "口" if c == "⼜" and songti else RADICALS.get(c, unicodedata.normalize("NFKC", c))
-        return match[1] + f"<{ord(mapped):04X}>"
+        return "口" if c == "⼜" and songti else RADICALS.get(c, unicodedata.normalize("NFKC", c))
+
+    def replace_char(match, noto, songti):
+        c = chr(int(match[2], 16))
+        mapped = mapped_char(c, noto, songti)
+        return match[0] if mapped == c else match[1] + f"<{ord(mapped):04X}>"
+
+    def replace_range(match, noto, songti):
+        lo, hi, base = int(match[2], 16), int(match[3], 16), int(match[4], 16)
+        chars = [chr(base + i) for i in range(hi - lo + 1)]
+        mapped = [mapped_char(c, noto, songti) for c in chars]
+        if mapped == chars:
+            return match[0]
+        return match[1] + "[" + " ".join(f"<{ord(c):04X}>" for c in mapped) + "]"
 
     seen = set()
     for page in writer.pages:
@@ -46,9 +73,14 @@ def _restore_text(writer):
                 continue
             seen.add(id(font))
             raw = font["/ToUnicode"].get_data().decode("latin1")
+            descriptor = font.get("/FontDescriptor")
+            name = str(descriptor.get_object().get("/FontName", "")) if descriptor else ""
+            noto = "Noto" in name and "CJKsc" in name
             songti = "STSongti-SC" in str(font.get("/BaseFont", ""))
             fixed = re.sub(r"^(<[0-9a-fA-F]+>\s+)<([0-9a-fA-F]{4})>$",
-                           lambda match: replace(match, songti), raw, flags=re.M)
+                           lambda match: replace_char(match, noto, songti), raw, flags=re.M)
+            fixed = re.sub(r"^(<([0-9a-fA-F]+)>\s+<([0-9a-fA-F]+)>\s+)<([0-9a-fA-F]{4})>$",
+                           lambda match: replace_range(match, noto, songti), fixed, flags=re.M)
             if fixed != raw:
                 cmap = DecodedStreamObject()
                 cmap.set_data(fixed.encode("latin1"))
@@ -61,7 +93,9 @@ def _require(condition, message):
 
 
 def _clean(text):
-    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
+    # Chromium can export a zero-width space (line break opportunity) as
+    # an ordinary space. Keep other format characters, including joiners.
+    return re.sub(r"[\s\u200b]+", "", unicodedata.normalize("NFKC", text))
 
 
 def _annotations(page):
@@ -114,6 +148,7 @@ def _verify_text(reader, issue, layout, offset):
                          and entry["start"] <= i + 1 <= entry["end"],
                          f"图表内容或位置不符 {entry['id']}")
                 entry["chart_page"] = i + 1
+                entry["chart_style"] = chart["kind"]
             elif not actual or actual[-1][0] != key:
                 actual.append((key, part))
             else:
@@ -136,7 +171,7 @@ def finish(folder, issue, layout):
              and count == offset + layout["body_pages"] + 1, "刊期页数或篇数不一致")
     writer = PdfWriter(clone_from=str(folder / "raw.pdf"))
     _require(len(writer.pages) == count, "印刷分页发生变化")
-    _restore_text(writer)
+    _restore_text(writer, issue)
     edition = "全球早刊" if issue["slot"] == "morning" else "全球晚刊"
     writer.add_metadata({"/Title": f"HotDay {edition} {issue['number']}　{stories[0]['title']}",
                          "/Author": "HotDay", "/Subject": issue["date"]})
