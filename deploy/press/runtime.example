@@ -1,0 +1,19 @@
+# /etc/hotday-press/runtime, root:root 0600. Keep keys in /etc/hotday-press/secrets.
+HOME=/var/lib/hotday-press
+HOTDAY_API_URL=http://127.0.0.1:7547
+PRESS_BASE_URL=http://127.0.0.1:13541/v1
+PRESS_CHROMIUM=/usr/bin/google-chrome
+NODE_PATH=/opt/hotday-press/node_modules
+PATH=/opt/hotday-press/.venv/bin:/opt/hotday-press/poppler/usr/bin:/usr/local/bin:/usr/bin:/bin
+LD_LIBRARY_PATH=/opt/hotday-press/poppler/usr/lib/x86_64-linux-gnu
+PYTHONDONTWRITEBYTECODE=1
+
+# Model routing for the scheduled publication from issue 026.
+PRESS_CHOOSER=gpt-6-luna
+PRESS_RANKER=gpt-6.2-sol
+PRESS_CHOOSER_FALLBACK=gpt-6-luna
+PRESS_REVIEWER=gpt-6.2-sol
+PRESS_WRITER=gpt-6.2-sol
+PRESS_ROUTINE=gpt-6.2-sol
+PRESS_BRIEF=gpt-6-luna
+PRESS_IMAGE_MODEL=gpt-image-2

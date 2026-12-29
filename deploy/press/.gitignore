@@ -1,0 +1,11 @@
+# Host-only files used by the publication services
+/runtime
+/secrets
+/cloudflare.json
+/analytics
+/.venv/
+/issues/
+/archive/
+/week.json
+/trial.csv
+/issue.lock

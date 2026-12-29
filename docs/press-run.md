@@ -1,6 +1,6 @@
 # HotDay 早晚刊试运行
 
-先采集一段时间内的新闻，再从同一批资料里选题、写稿、排 PDF。每期单独建一个目录。刊期只接受早刊和晚刊。程序不包含定时器、发信和部署。
+先采集一段时间内的新闻，再从同一批资料里选题、写稿、排 PDF。每期单独建一个目录。刊期只接受早刊和晚刊。本页介绍单期制作和重放。服务器的自动出刊、预算、投递、回执与告警见[定时出刊手册](../deploy/press/README.md)。
 
 ## 给早晚刊加插图和最后一页
 
@@ -95,7 +95,7 @@ python -m hotrank.press.recut --base "$C_RUN" --output "$STORY_RUN" \
 
 末篇按快照中的 `story_style` 重放。无标记和版本 2 均保留各自的旧流程，版本 3 使用六步流程。遇到民调，先看各项回答能否重叠、分母是否相同，区分受访者的判断与实测发生率。缺少问卷或报道依据时不声称是多选题。
 
-## 用 Gemini 选题、GPT 写稿和复核
+## 分开设置初筛、复核和最终排序模型
 
 加 `--newsroom` 试跑这套分工。默认从最多 180 条候选中选 32 篇，另留 12 篇候补。可以分别用 `--limit`、`--count` 和 `--reserves` 调整。不加这个开关时仍用原有的 GPT 配置和 120、30、10 的篇数设置。两个模式都要显式加 `--live` 才会访问模型并可能计费。
 
@@ -103,6 +103,9 @@ python -m hotrank.press.recut --base "$C_RUN" --output "$STORY_RUN" \
 
 ~~~sh
 set -e
+export PRESS_CHOOSER=gpt-6-luna PRESS_RANKER=gpt-6.2-sol
+export PRESS_REVIEWER=gpt-6.2-sol PRESS_CHOOSER_FALLBACK=gpt-6-luna
+export PRESS_ROUTINE=gpt-6.2-sol PRESS_BRIEF=gpt-6-luna
 archive="$HOME/HotDay"
 work="$archive/008-morning"
 mkdir -p "$work"
@@ -118,15 +121,19 @@ python -m hotrank.press.briefing --run "$work/run" --live --repair --repair-mode
 
 第一条编排命令只做规则初选。第二条生成 `run/edition.pdf`，也可以先加 `--select-only` 查看选题。第三条只读取验收通过的定稿，每 8 篇一批，每篇写一句话并附所据段号和文章来源。程序检查条数、顺序、段号、用词和数字。加 `--repair` 后，每批最多再请求一次，只处理有问题的句子。简报保存在 `run/briefing/index.md` 和 `run/briefing/digest.json`，不改动 PDF。
 
-| 工作 | 环境变量 | 试运行默认模型 |
+| 工作 | 环境变量 | 从 026 期起的服务器配置 |
 | --- | --- | --- |
-| 跨期初筛、排序和寻找同一事件 | `PRESS_CHOOSER` | `models/gemini-3.8-flash` |
-| 选题接口报错后的备用模型 | `PRESS_CHOOSER_FALLBACK` | `gpt-6-luna` |
+| 跨期初筛、同一事件提名、末篇和补充资料筛查 | `PRESS_CHOOSER` | `gpt-6-luna` |
+| 最终推荐 44 篇并排序 | `PRESS_RANKER` | `gpt-6.2-sol` |
+| 最终排序报错或没有有效推荐时的备用模型 | `PRESS_CHOOSER_FALLBACK` | `gpt-6-luna` |
 | 复核疑似重报、第二份材料及其引文 | `PRESS_REVIEWER` | `gpt-6.2-sol` |
 | 头条、长原文、多来源、有表格、后续进展和作者稿 | `PRESS_WRITER` | `gpt-6.2-sol` |
-| 常规稿、短稿与一句话简报 | `PRESS_ROUTINE`、`PRESS_BRIEF` | `gpt-6-luna` |
+| 常规稿、短稿 | `PRESS_ROUTINE` | `gpt-6.2-sol` |
+| 一句话简报 | `PRESS_BRIEF` | `gpt-6-luna` |
 
-同一分组可复用网关和密钥。Gemini 单独走另一地址时，同时配置 `PRESS_GEMINI_BASE_URL` 和 `PRESS_GEMINI_API_KEY`。每次选题接口报错最多改用一次备用模型，可能额外计费。将 `PRESS_CHOOSER_FALLBACK` 设为空字符串可以关闭。查看 `selection.json` 中的 `fallbacks` 和 `failures` 可了解实际执行情况。
+定时制作和命令行的 `--newsroom`、`--magazine` 都支持 `PRESS_RANKER`。未设置或留空时，最终排序仍沿用 `PRESS_CHOOSER`。命令行在上述任一模式下未设 `PRESS_CHOOSER` 时沿用原默认值 `models/gemini-3.8-flash`。已有快照应使用原配置重放。若 Gemini 使用单独的网关，请同时配置 `PRESS_GEMINI_BASE_URL` 和 `PRESS_GEMINI_API_KEY`。
+
+选题请求最多改用一次不同的备用模型，备用留空或与主模型相同时不切换。复核仍按原有规则独立执行。定时制作中所有调用共用每期 3 美元额度，触及预算保护时不会改用备用模型绕过限制。显式指定排序模型时，`snapshot.json` 的 `ranker` 记录配置，`selection.json` 的 `ranking_model` 记录实际采用的模型，未采用模型排序时为 `null`。可用 `fallbacks` 和 `failures` 核对回退与失败原因。
 
 选题卡把媒体所在地和事件发生地分开。发表时间以原文为先，缺失时用订阅时间。两者相差至少一小时、发表晚于抓取都会标出，只有日期的材料单列。已知在截稿时刻或之后发表的稿件，以及截稿后才抓到的版本，均不参与选题。论文按实际读到的版本标出预印本或作者接收稿，另留期刊入口。
 
@@ -310,7 +317,7 @@ python -m hotrank.press "$@"
 python -m hotrank.press "$@" --live --select-only
 ~~~
 
-选题可能包含排序、同一事件的配对复核，以及带往期稿件时的分批比对。selection.json 同时记录纯规则目录、模型推荐、校验后的正选和候补。最终排序请求失败时用合格的新稿按规则继续，未获复核的后续报道不入选，错误记入 failures。--rules-only 停用选题模型，仅做链接和规则去重。不加 --newsroom 时，PRESS_CHOOSER 和 PRESS_BRIEF 默认使用 gpt-6-luna，PRESS_WRITER 默认使用 gpt-6.2-sol。
+选题可能包含排序、同一事件的配对复核，以及带往期稿件时的分批比对。selection.json 同时记录纯规则目录、模型推荐、校验后的正选和候补。最终排序和可用的备用模型均失败时用合格的新稿按规则继续，未获复核的后续报道不入选，错误记入 failures。--rules-only 停用选题模型，仅做链接和规则去重。未启用 --newsroom 或 --magazine 时，PRESS_CHOOSER 和 PRESS_BRIEF 默认使用 gpt-6-luna，PRESS_WRITER 默认使用 gpt-6.2-sol。
 
 ### 写稿、排版与重放
 
@@ -366,6 +373,8 @@ python -m hotrank.press.audit --source "$work/run" --output "$work/review" --rep
 
 ### 插图与人工校样
 
+从第 026 期起，服务器定时制作设置 `PRESS_IMAGE_MODEL=gpt-image-2`。精编只向美术编辑提供这一个型号，封面、内页和末篇合计计划 6 张。每张按 0.06 美元规划，共 0.36 美元，仍受配图规划额度 0.39 美元和整期 3 美元预算约束。规划金额与实际扣费分开记录。已经冻结的图单继续按原快照重放。核对新刊可查看 `final/shared/snapshot.json` 中的 `recut.image_model` 和 `final/shared/art-budget.json` 中的 `orders`。
+
 自动版可用 `--live --illustrate` 请求封面及至多两张内页图，须指定 `PRESS_IMAGE_MODEL`。一般图片模型走 `/images/generations`，网关须返回 `b64_json`。第 003 期使用本地插图，实际图片渠道单独记账。
 
 以下三个 Banana 型号在 008 期复测时使用 `/chat/completions`。客户端按完整型号选择接口，同时请求图片与文字，读取回复中内嵌的单张 PNG 或 JPEG。它们沿用 Gemini 的网关与密钥设置。
@@ -400,4 +409,4 @@ python -m unittest discover -s tests -p 'test_press*.py'
 
 ## 运行边界
 
-工作目录包含原文、模型响应、请求编号和私有校样，保存在仓库之外。对外只需给出通过检查的 PDF。当前运行器按单期工作，不写入线上数据库。正式投递前还需要多天早晚两档对照、真实图片通道核价和投递去重演练。方向及后续验收见[出版方案](press-pipeline.md)。
+工作目录包含原文、模型响应、请求编号和私有校样，保存在仓库之外。单期命令不负责投递。定时任务使用独立的刊期目录、账本、发件锁和邮件回执，按[定时出刊手册](../deploy/press/README.md)操作。设计背景见[出版方案](press-pipeline.md)。
