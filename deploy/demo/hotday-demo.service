@@ -1,0 +1,18 @@
+[Unit]
+Description=Render the HotDay preview from the local public rankings
+After=network.target
+
+[Service]
+Type=oneshot
+User=openclaw
+WorkingDirectory=/opt/hotday-demo
+ExecStart=/usr/bin/node /opt/hotday-demo/update.mjs
+TimeoutStartSec=50s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/www/demo.hotday.uk/feed
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0022
