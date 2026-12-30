@@ -39,10 +39,16 @@ def _personal_link(store, url, purpose):
 
 
 def notice(store, recipient, purpose, url, lang="zh") -> EmailMessage:
-    if purpose not in ("confirm", "manage"):
+    if purpose not in ("confirm", "manage", "billing"):
         raise ValueError("invalid_purpose")
-    _personal_link(store, url, purpose)
-    if purpose == "confirm":
+    _personal_link(store, url, "manage" if purpose == "billing" else purpose)
+    if purpose == "billing":
+        label = "Manage test membership" if lang == "en" else "管理测试会员"
+        hint = (
+            "Your emails stay unsubscribed. Use this private link within 24 hours to manage test renewal."
+            if lang == "en" else "邮件仍处于退订状态。请在 24 小时内使用此私人链接管理测试会员续订。"
+        )
+    elif purpose == "confirm":
         label = "Confirm subscription" if lang == "en" else "确认订阅"
         hint = (
             "Open this link and confirm on the page to start receiving HotDay."

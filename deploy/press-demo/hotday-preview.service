@@ -1,5 +1,5 @@
 [Unit]
-Description=HotDay isolated newsletter preview
+Description=HotDay Demo subscription and test membership API
 After=network-online.target
 StartLimitBurst=3
 StartLimitIntervalSec=120

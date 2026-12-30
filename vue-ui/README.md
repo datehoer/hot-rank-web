@@ -53,20 +53,23 @@ pnpm run lint
 Run `node preview.mjs dev` to test the reader against the public HotDay API.
 The reader uses live boards and stores preferences under `hotday-review-*` on
 the demo origin. Feedback links open GitHub Issues. The two RSS feeds cover
-rankings. The reader does not collect email addresses or submit messages.
+rankings. The standalone build is read-only. The hosted Demo enables invited
+newsletter subscriptions and optional Stripe test membership on the same origin.
+See the [deployment guide](../deploy/press-demo/README.md) for the combined build,
+API proxy, old email links and rollback.
 
 `node preview.mjs` builds the reader into `dist-review/`. Keep this separate
 from the live entry point in `src/App.vue` and its `dist/` output.
 
 ### Live first screen
 
-Use `node preview.mjs snapshot` for demo.hotday.uk. The client build is in
-`dist-review/`, the private Node renderer in `dist-renderer/`. The public homepage
-and old layout URLs all show the same live rankings.
+For a read-only build, `node preview.mjs snapshot` puts the client in
+`dist-review/` and the private Node renderer in `dist-renderer/`. The hosted
+build uses the same source and writes to `.press-local/reader` and
+`.press-local/renderer` in the repository root.
 
-Install the versioned assets and licenses under `/var/www/demo.hotday.uk/`.
-Place dist-renderer/index.html (with styles), dist-renderer/snapshot.mjs and deploy/demo/update.mjs in
-`/opt/hotday-demo/`. The demo service writes the first six boards into
+The deployed `deploy/demo/update.mjs` enables subscriptions on the HTML root
+while rendering the live rankings. It writes the first six boards into
 `feed/index.html` and all boards to `feed/ranks.json`. The web root index.html
 is a symlink to feed/index.html. Run the service after each build before switching
 the homepage. The timer refreshes the snapshot every five minutes. A failed run

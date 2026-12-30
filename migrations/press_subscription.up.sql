@@ -56,3 +56,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS resend_id_idx ON deliveries(resend_id) WHERE r
 CREATE UNIQUE INDEX IF NOT EXISTS broadcast_recipient ON deliveries(broadcast_id,subscriber_id) WHERE broadcast_id IS NOT NULL;
 ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS resend_contact text;
 CREATE UNIQUE INDEX IF NOT EXISTS resend_contact_idx ON subscribers(resend_contact) WHERE resend_contact IS NOT NULL;
+
+-- Test billing has an independent lifecycle. No record means a free reader.
+CREATE TABLE IF NOT EXISTS stripe_test_memberships (
+ subscriber_id bigint PRIMARY KEY REFERENCES subscribers,
+ reference uuid NOT NULL UNIQUE,
+ plan text CHECK (plan IN ('month','year')),
+ checkout_id text UNIQUE,
+ subscription_id text UNIQUE,
+ status text NOT NULL DEFAULT 'free' CHECK (status IN
+ ('free','trialing','active','past_due','canceled','incomplete','incomplete_expired','paused','unpaid')),
+ period_end timestamptz,
+ cancel_at_period_end boolean NOT NULL DEFAULT false,
+ trial_used boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS stripe_test_events (
+ event_id text PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now()
+);

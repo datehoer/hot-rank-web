@@ -13,6 +13,7 @@ import {
 } from './newsletter'
 import SubscriptionForm from './SubscriptionForm.vue'
 import ReaderPreferences from './ReaderPreferences.vue'
+import ReaderBilling from './ReaderBilling.vue'
 
 interface Reader extends Preferences {
   email: string
@@ -23,9 +24,12 @@ interface Reader extends Preferences {
   received: number
   submitted: number
   suppressed: boolean
+  billing_enabled?: boolean
+  billing_only?: boolean
 }
 interface Inspection extends Preferences {
   email: string
+  billing_enabled?: boolean
   issue_id?: number
   rating?: number
   comment?: string
@@ -95,7 +99,7 @@ async function control(action: typeof current.value) {
   const data = await pressRequest<Reader>('manage', { token: props.token, action, ...fields })
   reader.value = data
   prefs.value = { slot: data.slot, format: data.format, weekdays: data.weekdays }
-  unsubscribed.value = data.status === 'unsubscribed'
+  unsubscribed.value = data.status === 'unsubscribed' && !data.billing_only
 }
 
 function inspect() {
@@ -192,6 +196,14 @@ function change(action: typeof current.value) {
       <button class="accent" data-action="resubscribe" @click="emit('navigate', '/subscribe')">
         {{ text('重新订阅 →', 'Subscribe again →') }}
       </button>
+      <button
+        v-if="reader?.billing_enabled || info?.billing_enabled"
+        class="accent"
+        data-action="billing-recover"
+        @click="emit('navigate', '/manage')"
+      >
+        {{ text('获取链接管理 Pro 测试会员', 'Get a link to manage your Pro test membership') }}
+      </button>
     </section>
     <section v-else-if="confirmed" class="account" role="status">
       <h1 class="headline">{{ text('已确认订阅', 'Subscription confirmed') }}</h1>
@@ -244,6 +256,14 @@ function change(action: typeof current.value) {
         <button @click="inspect">{{ text('重试', 'Retry') }}</button>
       </template>
     </section>
+    <section v-else-if="reader?.billing_only && reader.billing_enabled === true" class="account">
+      <h1 class="title">{{ reader.email }}</h1>
+      <p>{{ text('已退订全球早晚刊', 'You’re unsubscribed from HotDay emails') }}</p>
+      <button class="accent" data-action="resubscribe" @click="emit('navigate', '/subscribe')">
+        {{ text('重新订阅邮件 →', 'Subscribe to emails again →') }}
+      </button>
+      <ReaderBilling :key="token" :token="token" billing-only />
+    </section>
     <div v-else-if="reader" class="management" :aria-busy="busy">
       <section class="record">
         <p class="accent" ref="field" tabindex="-1" role="status">
@@ -295,6 +315,7 @@ function change(action: typeof current.value) {
             )
           }}
         </p>
+        <ReaderBilling v-if="reader.billing_enabled === true" :key="token" :token="token" />
       </section>
       <section class="controls">
         <form @submit.prevent="change('preferences')">
@@ -361,10 +382,22 @@ function change(action: typeof current.value) {
             data-action="unsubscribe"
             @click="removing = true"
           >
-            {{ text('全部退订', 'Unsubscribe from all') }}
+            {{
+              reader.billing_enabled
+                ? text('退订全部邮件', 'Unsubscribe from all emails')
+                : text('全部退订', 'Unsubscribe from all')
+            }}
           </button>
           <template v-else>
             <p>{{ text('确定停止接收全部早晚刊？', 'Stop receiving all editions?') }}</p>
+            <p v-if="reader.billing_enabled" class="caption">
+              {{
+                text(
+                  '退订邮件不会取消 Pro 测试会员的自动续订。',
+                  'Unsubscribing from emails leaves Pro test renewal unchanged.',
+                )
+              }}
+            </p>
             <div class="row">
               <button
                 class="accent"
@@ -410,6 +443,14 @@ function change(action: typeof current.value) {
             text(
               '退订后，这个邮箱将不再接收新的早刊和晚刊。',
               'This address will stop receiving morning and evening editions.',
+            )
+          }}
+        </p>
+        <p v-if="info.billing_enabled" class="caption">
+          {{
+            text(
+              '退订邮件不会取消 Pro 测试会员的自动续订。',
+              'Unsubscribing from emails leaves Pro test renewal unchanged.',
             )
           }}
         </p>

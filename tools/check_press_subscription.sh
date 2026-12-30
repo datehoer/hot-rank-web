@@ -12,7 +12,7 @@ py=.venv-press/bin
 "$py/mypy" --ignore-missing-imports --check-untyped-defs --follow-imports=silent hotrank/newsletter
 (
   cd vue-ui
-  files=(src/preview/{HotDayReader,IssueCover,PressLibrary,ReaderPreferences,ReaderSubscription,SubscriptionForm}.vue
+  files=(src/preview/{HotDayReader,IssueCover,PressLibrary,ReaderBilling,ReaderPreferences,ReaderSubscription,SubscriptionForm}.vue
          src/preview/{newsletter,readerMotion}.ts src/press-admin/*.{ts,vue})
   npm run type-check
   node_modules/.bin/eslint "${files[@]}"

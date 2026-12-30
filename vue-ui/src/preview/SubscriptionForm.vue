@@ -65,8 +65,8 @@ async function edit() {
     <p v-if="recover">
       {{
         text(
-          '如果这个邮箱已有订阅，我们会发去专用的管理链接。',
-          'If this address has a subscription, we’ll send a private management link.',
+          '如果这个邮箱有可管理的订阅或会员，我们会发去专用的管理链接。',
+          'If you have a subscription or membership, we’ll send a private management link.',
         )
       }}
     </p>
@@ -163,7 +163,10 @@ async function edit() {
               : text('订阅全球早晚刊', 'Subscribe to HotDay')
           }}
         </h1>
-        <p v-if="pilot" class="caption">
+        <p v-if="pilot && recover" class="caption">
+          {{ text('请用受邀的测试邮箱申请管理链接。', 'Use the invited email to request your link.') }}
+        </p>
+        <p v-else-if="pilot" class="caption">
           {{
             text(
               '体验版仅向指定测试邮箱发信。确认后可收取一期样刊，不会每天发送。',

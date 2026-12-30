@@ -1,4 +1,4 @@
-"""Separate, invite-only demo. No trial tasks, broadcast path or local inbox."""
+"""Invite-only API for the HotDay demo. No trial tasks, broadcast path or local inbox."""
 
 import os
 import signal
@@ -10,12 +10,12 @@ from threading import Event, Thread
 import uvicorn
 
 from . import archive, queue, samples
-from .app import create_app, mount_reader
+from .app import create_app, mount_admin
 from .db import Store
 from .resend import Resend
 from .sandbox import Rejected
 
-BASE = "https://press-demo.hotday.uk"
+BASE = "https://demo.hotday.uk"
 
 
 class Pilot(Resend):
@@ -112,8 +112,15 @@ def main():
         if len(store.admin_key) < 32:
             raise ValueError("invalid_admin_key")
         seed(store, int(os.environ.get("HOTDAY_DEMO_ISSUES", "4")))
-        app = create_app(store)
-        mount_reader(app, pilot=True)
+        from .stripe_test import StripeTest, Unavailable
+
+        try:
+            stripe = StripeTest.from_credentials(creds)
+        except (ValueError, OSError, Unavailable):
+            print("Test billing disabled. Check Stripe test credentials and prices.", flush=True)
+            stripe = None
+        app = create_app(store, stripe_test=stripe)
+        mount_admin(app)
         worker.start()
         uvicorn.run(
             app, host="127.0.0.1", port=18875, proxy_headers=False, access_log=False, log_level="critical"

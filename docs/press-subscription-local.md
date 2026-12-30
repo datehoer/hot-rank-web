@@ -1,5 +1,7 @@
 # HotDay 全球早晚刊 · 本地使用手册
 
+从仓库根目录运行 `bash tools/start_demo.sh` 可直接准备并启动本地 Demo。加上 `--stripe-test` 可在同一个管理订阅页测试会员付款，详见[测试会员使用说明](press-stripe-test.md)。
+
 后续已完成一次独立的 Resend 单封试发。参见[试发记录](press-resend.md)。清理沙箱时保留 `.press-local/resend-proof/` 中的防重复投递记录。
 
 首次使用请先按下文安装依赖并初始化样刊。进入仓库，启动后打开 [阅读页](http://127.0.0.1:18775/#live/read)。用 `reader@example.test` 申请订阅，在 [本地收件箱](http://127.0.0.1:18776/) 点确认信，再点网页上的确认按钮。刷新收件箱就能看到赠阅刊物。

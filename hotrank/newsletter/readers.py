@@ -21,7 +21,7 @@ from .sandbox import Rejected
 router = APIRouter()
 Slot = Literal["both", "morning", "evening"]
 Format = Literal["light", "full", "brief"]
-DAYS = {"confirm": 1, "manage": 30, "unsubscribe": 180, "one_click": 180, "feedback": 90}
+DAYS = {"confirm": 1, "manage": 30, "billing": 1, "unsubscribe": 180, "one_click": 180, "feedback": 90}
 
 
 class Address(BaseModel):
@@ -105,17 +105,28 @@ def issue_token(cur, store, subscriber_id, purpose, issue_id=None, *, preference
     return raw
 
 
-def _lookup(cur, raw, purpose, now):
+def _lookup(cur, raw, purpose, now, *, billing=False):
     cur.execute(
-        """SELECT s.*, t.issue_id, t.preferences FROM tokens t JOIN subscribers s ON s.id=t.subscriber_id
-                   WHERE t.digest=%s AND t.purpose=%s AND t.used_at IS NULL AND t.expires_at>%s""",
-        (_digest(raw), purpose, now),
+        """SELECT s.*, t.issue_id, t.preferences, t.purpose FROM tokens t JOIN subscribers s ON s.id=t.subscriber_id
+                   WHERE t.digest=%s AND t.purpose=ANY(%s) AND t.used_at IS NULL AND t.expires_at>%s""",
+        (_digest(raw), [purpose, "billing"] if billing else [purpose], now),
     )
     reader = cur.fetchone()
-    allowed = ("pending", "unsubscribed") if purpose == "confirm" else ("active", "paused")
+    allowed: tuple[str, ...] = ("pending", "unsubscribed") if purpose == "confirm" else ("active", "paused")
+    if reader and reader["purpose"] == "billing":
+        allowed = ("unsubscribed",)
     if not reader or reader["status"] not in allowed:
         raise HTTPException(410, "expired_link")
     return reader
+
+
+def _has_membership(cur, sid):
+    cur.execute(
+        """SELECT 1 FROM stripe_test_memberships WHERE subscriber_id=%s
+           AND plan IS NOT NULL AND status NOT IN ('canceled','incomplete_expired')""",
+        (sid,),
+    )
+    return bool(cur.fetchone())
 
 
 def _event(cur, now, sid, action):
@@ -137,7 +148,11 @@ def refresh(cur, now):
 
 def _rate_limit(cur, now, request, email):
     client = request.client.host if request.client else "local"
-    cur.execute("DELETE FROM rate_limits WHERE created_at<=%s", (now - timedelta(hours=1),))
+    # Only mail uses the simulated clock. Billing buckets use database time.
+    cur.execute(
+        "DELETE FROM rate_limits WHERE strpos(key, ':')=0 AND created_at<=%s",
+        (now - timedelta(hours=1),),
+    )
     for key, limit in [(_digest("mail:" + email), 5), (_digest("host:" + client), 120)]:
         cur.execute("SELECT count(*) AS n FROM rate_limits WHERE key=%s", (key,))
         if cur.fetchone()["n"] >= limit:
@@ -148,7 +163,8 @@ def _rate_limit(cur, now, request, email):
 def _deliver_notice(store, sid, email, purpose, raw, lang):
     from . import mail
 
-    url = f"{store.base}/#live/{purpose}/{raw}"
+    page = "manage" if purpose == "billing" else purpose
+    url = f"{store.base}/#live/{page}/{raw}"
     try:
         store.transport.send(mail.notice(store, email, purpose, url, lang))
     except (Rejected, OSError, ValueError):
@@ -189,6 +205,11 @@ def _apply(request, tasks, data: Address):
             if row["status"] in ("active", "paused"):
                 raw = issue_token(cur, store, sid, "manage")
                 tasks.add_task(_deliver_notice, store, sid, data.email, "manage", raw, data.lang)
+            elif (request.app.state.billing_enabled and row["status"] == "unsubscribed"
+                  and not isinstance(data, Application) and _has_membership(cur, sid)):
+                # Only on explicit management recovery. This link cannot restart email.
+                raw = issue_token(cur, store, sid, "billing")
+                tasks.add_task(_deliver_notice, store, sid, data.email, "billing", raw, data.lang)
             elif isinstance(data, Application):
                 # Preferences travel with the exact link confirmed by the recipient.
                 prefs = data.model_dump(include={"slot", "format", "weekdays", "lang"})
@@ -213,9 +234,12 @@ def inspect_link(request: Request, data: Inspect):
     store = request.app.state.store
     with store.tx() as cur:
         reader = _lookup(cur, data.token, data.purpose, store.now())
-        result = {"email": _mask(reader["email"])}
+        result: dict = {"email": _mask(reader["email"])}
         if data.purpose == "confirm":
             result.update(reader["preferences"])
+        if (data.purpose == "unsubscribe" and request.app.state.billing_enabled
+                and _has_membership(cur, reader["id"])):
+            result["billing_enabled"] = True
         if data.purpose == "feedback":
             result["issue_id"] = reader["issue_id"]
             cur.execute(
@@ -244,7 +268,7 @@ def confirm(request: Request, tasks: BackgroundTasks, data: Link):
             (now, now, prefs["slot"], prefs["format"], prefs["weekdays"], prefs["lang"], sid),
         )
         cur.execute(
-            "UPDATE tokens SET used_at=%s WHERE subscriber_id=%s AND purpose='confirm' AND used_at IS NULL",
+            "UPDATE tokens SET used_at=%s WHERE subscriber_id=%s AND purpose IN ('confirm','billing') AND used_at IS NULL",
             (now, sid),
         )
         _event(cur, now, sid, "resubscribed" if reader["confirmed_at"] else "confirmed")
@@ -297,7 +321,8 @@ def manage(request: Request, data: Control):
         db.serial(cur)
         now = store.now()
         refresh(cur, now)
-        reader = _lookup(cur, data.token, "manage", now)
+        reader = _lookup(cur, data.token, "manage", now,
+                         billing=request.app.state.billing_enabled and data.action == "view")
         sid = reader["id"]
         if data.action == "preferences":
             cur.execute(
@@ -330,7 +355,13 @@ def manage(request: Request, data: Control):
             _event(cur, now, sid, "resumed")
         elif data.action == "unsubscribe":
             _unsubscribe(cur, store, sid, now)
-        return _summary(cur, sid)
+        result = _summary(cur, sid)
+        if request.app.state.billing_enabled:
+            if data.action != "unsubscribe" or _has_membership(cur, sid):
+                result["billing_enabled"] = True
+            if reader["purpose"] == "billing":
+                result["billing_only"] = True
+        return result
 
 
 def _stop(store, raw, purpose):

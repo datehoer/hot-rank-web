@@ -31,3 +31,6 @@ feedgen==1.0.0
 
 # Signed provider callbacks (optional receiver)
 standardwebhooks==1.4.2
+
+# Test-only checkout webhook verification
+stripe==17.2.0

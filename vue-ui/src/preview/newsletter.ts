@@ -55,7 +55,7 @@ export async function pressRequest<T>(path: string, body?: object): Promise<T> {
           body: JSON.stringify(body),
         }
       : { method: 'GET' }),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(path.startsWith('billing/') ? 45000 : 15000),
     credentials: 'omit',
     referrerPolicy: 'origin',
     cache: 'no-store',

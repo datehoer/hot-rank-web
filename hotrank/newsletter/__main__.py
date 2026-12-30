@@ -1,11 +1,11 @@
-"""python -m hotrank.newsletter. This command has no remote configuration path."""
+"""python -m hotrank.newsletter. Isolated newsletter with optional Stripe test checkout."""
 
 import argparse
 import json
 import signal
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from secrets import token_urlsafe
@@ -62,16 +62,26 @@ def background(app, port):
 
 def serve(store, args):
     store.auto_send = True
-    app = create_app(store)
-    mount_reader(app, enabled=not args.read_only, snapshot=args.snapshot)
-    with store.inbox.listen(args.smtp) as transport, background(store.inbox.web(), args.inbox):
+    from .stripe_test import local_stripe
+
+    with (
+        store.inbox.listen(args.smtp) as transport,
+        background(store.inbox.web(), args.inbox),
+        local_stripe(store.base) if args.stripe_test else nullcontext() as stripe,
+    ):
+        app = create_app(store, stripe_test=stripe)
+        mount_reader(app, enabled=not args.read_only, snapshot=args.snapshot)
         store.transport = transport
         print(f"Reader {store.base}/#live/read    Admin {store.base}/admin")
         print(
             f"Inbox http://127.0.0.1:{args.inbox}/    admin key file .press-local/runtime/admin.key",
             flush=True,
         )
-        server(app, args.port).run()
+        try:
+            server(app, args.port).run()
+        except KeyboardInterrupt:
+            # Uvicorn re-raises SIGINT after it has drained active requests.
+            pass
 
 
 def load_manifest(folder):
@@ -115,6 +125,8 @@ def main():
     p.add_argument("--smtp", type=int, default=18777)
     p.add_argument("--snapshot", action="store_true")
     p.add_argument("--read-only", action="store_true")
+    p.add_argument("--seed-samples", action="store_true", help="supply missing demo editions at startup")
+    p.add_argument("--stripe-test", action="store_true", help="use the hotday-demo Stripe CLI test profile")
     p.add_argument("--large", action="store_true")
     p.add_argument("--private", action="store_true")
     p.add_argument(
@@ -123,6 +135,8 @@ def main():
     p.add_argument("--revision", type=int, default=1)
     p.add_argument("--enqueue", action="store_true")
     args = p.parse_args()
+    if (args.stripe_test or args.seed_samples) and (args.command != "serve" or args.read_only):
+        p.error("test checkout and sample seeding require serve with subscriptions enabled")
     if args.command != "import-ready" and (args.enqueue or args.revision != 1):
         p.error("revision and enqueue require import-ready")
     if args.command == "import-ready" and args.private:
@@ -145,6 +159,10 @@ def main():
                 eml.unlink()
         initialize(store, inbox)
         if args.command == "serve":
+            if args.seed_samples:
+                from .demo import seed
+
+                seed(store, 4)
             serve(store, args)
         elif args.command == "samples":
             for i in range(4):

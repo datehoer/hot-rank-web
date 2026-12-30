@@ -8,9 +8,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .db import ROOT, Store
 
 
-def create_app(store: Store, *, webhook_secret: str | None = None):
+def create_app(store: Store, *, webhook_secret: str | None = None, stripe_test=None):
     app = FastAPI(openapi_url=None)
     app.state.store = store
+    app.state.billing_enabled = stripe_test is not None
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     @app.exception_handler(RequestValidationError)
@@ -34,17 +35,39 @@ def create_app(store: Store, *, webhook_secret: str | None = None):
     app.include_router(archive.router, prefix="/api/press")
     app.include_router(readers.router, prefix="/api/press")
     app.include_router(admin.router, prefix="/api/press")
+    if stripe_test is not None:
+        from . import billing
+        from .stripe_test import Unavailable
+
+        @app.exception_handler(Unavailable)
+        async def unavailable(request, error):
+            return JSONResponse({"detail": "stripe_test_unavailable"}, status_code=503)
+
+        app.include_router(billing.router(store, stripe_test), prefix="/api/press")
     if webhook_secret:
         from .receipts import receiver
         app.include_router(receiver(store, webhook_secret), prefix="/api/press")
     return app
 
 
+def mount_admin(app):
+    from fastapi.responses import FileResponse
+    from fastapi.staticfiles import StaticFiles
+
+    admin = ROOT / ".press-local/admin"
+
+    @app.get("/admin")
+    def console():
+        return FileResponse(admin / "index.html")
+
+    app.mount("/admin-ui", StaticFiles(directory=admin))
+
+
 def mount_reader(app, *, enabled=True, snapshot=False, pilot=False):
     import json
     import time
 
-    from fastapi.responses import FileResponse, HTMLResponse
+    from fastapi.responses import HTMLResponse
     from fastapi.staticfiles import StaticFiles
 
     build = ROOT / ".press-local"
@@ -79,10 +102,6 @@ def mount_reader(app, *, enabled=True, snapshot=False, pilot=False):
             headers={"Content-Security-Policy": "connect-src 'self'; object-src 'none'; base-uri 'self'"},
         )
 
-    @app.get("/admin")
-    def console():
-        return FileResponse(build / "admin/index.html")
-
     @app.get("/feed/ranks.json")
     def feed():
         return {"boards": boards, "fetchedAt": int(time.time() * 1000)}
@@ -115,6 +134,6 @@ def mount_reader(app, *, enabled=True, snapshot=False, pilot=False):
             else [],
         }
 
-    app.mount("/admin-ui", StaticFiles(directory=build / "admin"))
+    mount_admin(app)
     app.mount("/assets", StaticFiles(directory=reader / "assets"))
     app.mount("/sample", StaticFiles(directory=reader / "sample"))
