@@ -2,6 +2,9 @@ from typing import Any, List, Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from hotrank.agent.tool_registry import SUPPORTED_SEARCH_PLATFORMS
+
+
 class HotTopic(BaseModel):
     hot_label: str = Field(..., description="热点标题 / 标签")
     hot_url: str = Field(..., description="热点链接，http/https 开头")
@@ -43,7 +46,7 @@ class AgentMessage(BaseModel):
     content: str = Field(min_length=1, max_length=4_000)
     platform: list[str] = Field(
         min_length=1,
-        max_length=100,
+        max_length=len(SUPPORTED_SEARCH_PLATFORMS),
         description="平台列表",
     )
     timestamp: int = Field(..., description="时间戳")
