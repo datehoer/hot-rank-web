@@ -113,6 +113,16 @@ def create_index(cur, variant, epoch):
 def query(ann, full, heat, epoch):
     # Freeze the clock; reuse actual filters, candidate count, threshold and output ordering.
     sql = (app._HALF if ann else app._EXACT).replace("NOW()", f"to_timestamp({int(epoch)})")
+    # The sanitized fixture already joins topics to their vectors. Keep all reads
+    # on the lab's search path and fail closed if the production join changes.
+    join = ("FROM public.hot_topic_embedding e JOIN public.hot_topic t ON t.id = e.topic_id"
+            if ann else
+            "FROM public.hot_topic t JOIN public.hot_topic_embedding e ON e.topic_id = t.id")
+    sql = " ".join(sql.split())
+    if sql.count(join) != 1 or sql.count("public.") != 2:
+        raise ValueError("review topic and vector joins before benchmarking")
+    sql = sql.replace(join, "FROM hot_topic")
+    sql = re.sub(r"\b[te]\.", "", sql)
     if ann and full:
         sql = sql.replace("embedding::halfvec(1536)", "embedding").replace(
             "($1::vector)::halfvec(1536)", "$1::vector")
@@ -127,10 +137,10 @@ def scoped_query(variant, epoch, hours, heat):
         raise ValueError("outside the tested horizon, use exact search")
     text = query(True, variant == "full", heat, epoch)
     if days:
-        clause = "AND embedding IS NOT NULL"
+        clause = "AND source = ANY"
         if text.count(clause) != 1:
             raise ValueError("review candidate filters before benchmarking")
-        text = text.replace(clause, f"{clause} AND last_seen >= {epoch - days * DAY}")
+        text = text.replace(clause, f"AND embedding IS NOT NULL AND last_seen >= {epoch - days * DAY} {clause}")
     return text
 
 

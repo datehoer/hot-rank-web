@@ -13,6 +13,8 @@ class WindowUnitTests(TestCase):
     def test_holdout_filter_excludes_the_query_id_before_limiting_candidates(self):
         for sql in (lab.scoped_query("days37", 1797149100, 720, False),
                     lab.query(False, False, False, 1797149100)):
+            self.assertIn("FROM hot_topic ", sql)
+            self.assertNotIn("public.", sql)
             filtered = holdout.exclude_self(sql)
             self.assertLess(filtered.index("id <> %(skip)s"), filtered.index("LIMIT"))
         for sql in ("SELECT 1", "LIMIT 48 AND source = ANY(%(p4)s)"):
@@ -91,8 +93,9 @@ class WindowLiveTests(TestCase):
         self.assertEqual(cur.fetchone(), ("webtest", "lab", None))
         epoch = 1797149100
         # An operator must not be able to turn on a partial index via the current API flag.
-        cur.execute("CREATE INDEX test_partial_37 ON public.hot_topic USING hnsw "
-                    "((embedding::halfvec(1536)) halfvec_cosine_ops)" + lab.predicate("days37", epoch))
+        cur.execute("CREATE INDEX test_partial_37 ON public.hot_topic_embedding USING hnsw "
+                    "((embedding::halfvec(1536)) halfvec_cosine_ops) "
+                    f"WHERE window_ts >= {epoch - 37 * lab.DAY}")
         supported = lab.app._SUPPORTED.replace("$1", "%s")
         self.assertFalse(lab.scalar(cur, supported, ("public.test_partial_37",)))
         self.assertTrue(lab.scalar(cur, supported, ("public." + lab.app._HALF_INDEX,)))
