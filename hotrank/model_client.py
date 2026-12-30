@@ -13,10 +13,19 @@ from config import (
 )
 
 
+AGENT_SEARCH_MODEL = (
+    os.getenv("AGENT_SEARCH_MODEL")
+    or getattr(config, "AGENT_SEARCH_MODEL", None)
+    or "gpt-4.1-mini"
+)
+AGENT_FALLBACK_MODEL = (
+    os.getenv("AGENT_FALLBACK_MODEL")
+    or getattr(config, "AGENT_FALLBACK_MODEL", None)
+)
 AGENT_MODEL = (
     os.getenv("AGENT_MODEL")
     or getattr(config, "AGENT_MODEL", None)
-    or "deepseek-v4-flash"
+    or AGENT_SEARCH_MODEL
 )
 AGENT_API_RESPONSE_URL = (
     os.getenv("AGENT_API_RESPONSE_URL")
@@ -66,6 +75,40 @@ class ModelHTTPError(RuntimeError):
         )
 
 
+class ModelStreamError(RuntimeError):
+    """A provider stream ended before a usable response was received."""
+
+
+class ResponseText:
+    """Some gateways provide only the final message or only per-part text."""
+
+    def __init__(self):
+        self.parts = {}
+        self.completed = ""
+
+    def accept(self, event):
+        kind = event.get("type")
+        key = event.get("output_index", 0), event.get("content_index", 0)
+        if kind == "response.output_text.delta":
+            self.parts.setdefault(key, []).append(event.get("delta", ""))
+        elif kind == "response.output_text.done" and event.get("text"):
+            self.parts[key] = [event["text"]]
+        elif kind == "response.completed":
+            response = event.get("response") or {}
+            self.completed = "".join(
+                part["text"]
+                for item in response.get("output") or []
+                if item.get("type") == "message"
+                for part in item.get("content") or []
+                if part.get("type") == "output_text" and part.get("text")
+            )
+
+    def text(self):
+        return self.completed or "".join(
+            chunk for key in sorted(self.parts) for chunk in self.parts[key]
+        )
+
+
 async def iter_sse(response):
     """正确解析 Server-Sent Events，兼容多行 data。"""
     data_lines = []
@@ -106,25 +149,28 @@ async def stream_model_events(
     session,
     tools=None,
     response_format=None,
-    model_name="deepseek-v4-flash",
+    model_name=AGENT_SEARCH_MODEL,
     response_url=api_response_url,
+    fallback_model=None,
 ):
     """Stream raw semantic events from the Responses-compatible endpoint."""
-    for attempt in range(3):
+    # Switch only within this endpoint and credential, before any events escape.
+    models = (model_name,) * 3
+    if fallback_model and fallback_model != model_name:
+        models = (model_name, fallback_model)
+    for attempt, model in enumerate(models):
         emitted = False
         terminal_received = False
         req_json = {
-            "model": model_name,
+            "model": model,
             "input": input_items,
-            "reasoning": {
-                "effort": "low",
-                "summary": "auto",
-            },
             "stream": True,
-            "temperature": 0.1,
             "max_output_tokens": 8012,
-            "top_p": 1.0,
         }
+        if not model.startswith("gpt-4.1"):
+            req_json["reasoning"] = {"effort": "low", "summary": "auto"}
+        if not model.startswith("gpt-5-mini"):
+            req_json.update(temperature=0.1, top_p=1.0)
         if tools:
             req_json["tools"] = tools
             req_json["tool_choice"] = "auto"
@@ -142,11 +188,7 @@ async def stream_model_events(
                     raise ModelHTTPError(response.status, body)
 
                 if "text/event-stream" not in content_type:
-                    body = await response.text()
-                    raise RuntimeError(
-                        f"服务端没有返回 SSE 流，Content-Type={content_type!r}\n"
-                        f"响应内容：{body[:2000]}"
-                    )
+                    raise ModelStreamError("Expected a Responses event stream")
 
                 async for data in iter_sse(response):
                     if not data:
@@ -171,13 +213,16 @@ async def stream_model_events(
                         return
 
                 if not terminal_received:
-                    raise RuntimeError(
+                    raise ModelStreamError(
                         "Responses stream ended without a terminal event"
                     )
-        except Exception as exc:
-            logging.error(f"fetch ai error: {exc}\n{traceback.format_exc()}")
+        except (ModelHTTPError, ModelStreamError, aiohttp.ClientError, TimeoutError) as exc:
+            logging.warning(
+                "Model request failed: model=%s error=%s status=%s",
+                model, type(exc).__name__, getattr(exc, "status", None),
+            )
             retryable = not isinstance(exc, ModelHTTPError) or exc.retryable
-            if emitted or attempt == 2 or not retryable:
+            if emitted or attempt + 1 == len(models) or not retryable:
                 raise
 
 
@@ -185,7 +230,7 @@ async def collect_model_text(
     messages,
     response_format=None,
     *,
-    model_name="deepseek-v4-flash",
+    model_name=AGENT_SEARCH_MODEL,
     response_url=api_response_url,
     trust_env=False,
     api_key=None,
@@ -201,8 +246,7 @@ async def collect_model_text(
             "content": messages["user"],
         },
     ]
-    text_parts = {}
-    completed_text = ""
+    output = ResponseText()
     headers = dict(api_headers)
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -221,32 +265,16 @@ async def collect_model_text(
         ):
             event_type = event.get("type")
 
-            if event_type == "response.output_text.delta":
-                part = (event.get("output_index", 0), event.get("content_index", 0))
-                text_parts.setdefault(part, []).append(event.get("delta", ""))
-            elif event_type == "response.output_text.done" and event.get("text"):
-                part = (event.get("output_index", 0), event.get("content_index", 0))
-                text_parts[part] = [event["text"]]
-            elif event_type == "response.completed":
-                response = event.get("response") or {}
-                completed_text = "".join(
-                    part["text"]
-                    for item in response.get("output") or []
-                    if item.get("type") == "message"
-                    for part in item.get("content") or []
-                    if part.get("type") == "output_text"
-                )
-            elif event_type == "response.incomplete":
+            output.accept(event)
+            if event_type == "response.incomplete":
                 response = event.get("response") or {}
                 details = response.get("incomplete_details") or {}
                 reason = details.get("reason", "unknown")
-                raise RuntimeError(f"Model response incomplete: {reason}")
+                raise ModelStreamError(f"Model response incomplete: {reason}")
             elif event_type in {"error", "response.failed"}:
-                raise RuntimeError(f"AI model error: {event}")
+                raise ModelStreamError("AI model response failed")
 
-    if completed_text:
-        return completed_text
-    return "".join(chunk for key in sorted(text_parts) for chunk in text_parts[key])
+    return output.text()
 
 
 async def embedding_with_model(text: list[str], model: str = "text-embedding-3-small"):

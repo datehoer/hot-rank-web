@@ -4,14 +4,66 @@ import hmac
 import re
 import secrets
 from dataclasses import dataclass
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 
 from hotrank.agent.safe_fetcher import SafeFetchError, validate_source_url
-
 
 SOURCE_MARKER_RE = re.compile(
     r"\[\[source:([^\]\s]{1,128})\]\]"
 )
+
+# These board entries are browser links only. They do not grant the assistant
+# permission to download articles or claim to have read their contents.
+_BOARD_LINKS = {
+    "tencent_news": r"https://view\.inews\.qq\.com/a/[0-9]{8}[A-Z0-9]{8}",
+    "googlenews": r"https://news\.google\.com/rss/articles/[A-Za-z0-9_-]{16,2048}(?:\?oc=[0-9]{1,3})?",
+    "toutiao_hot": r"https://www\.toutiao\.com/(?:trending/[0-9]{1,24}/|article/[0-9]{1,24})",
+    "sina_news": (
+        r"https://finance\.sina\.com\.cn/(?:[a-z0-9_-]+/){1,5}"
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}/doc-[a-z0-9]+\.shtml"
+    ),
+    "huxiu": r"https://www\.huxiu\.com/article/[0-9]+\.html",
+    "hupu": r"https://bbs\.hupu\.com/[0-9]+\.html",
+    "xueqiu": r"https://xueqiu\.com/[0-9]+/[0-9]+",
+    "acfun": r"https://m\.acfun\.cn/v/\?ac=[0-9]+",
+    "taipingyang": r"https://www\.pcauto\.com\.cn/news/[0-9]+/[0-9]+\.html",
+}
+_BOARD_SEARCHES = {
+    "weibo_hot_search": ("https://s.weibo.com/weibo", "q"),
+    "baidu_hot_search": ("https://www.baidu.com/s", "wd"),
+    "sina": ("https://so.sina.cn/search/list.d.html", "keyword"),
+    "douyin_hot": ("https://www.douyin.com/search/", None),
+}
+
+
+def _board_link(url: str, platform: str, title: object) -> str | None:
+    if platform in _BOARD_LINKS:
+        # Toutiao adds tracking parameters to the canonical article path.
+        if platform == "toutiao_hot":
+            url = url.partition("?")[0]
+        return url if re.fullmatch(_BOARD_LINKS[platform], url) else None
+
+    # A search page is a source only if it searches for the actual board title.
+    if not isinstance(title, str) or not title.strip() or len(title) > 300 or not title.isprintable():
+        return None
+    base, key = _BOARD_SEARCHES[platform]
+    if key is None:
+        if title in (".", "..") or "/" in title or "\\" in title:
+            return None
+        canonical = base + quote(title, safe="")
+        return canonical if url in (base + title, canonical) else None
+
+    route, _, query = url.partition("?")
+    if route != base:
+        return None
+    try:
+        params = parse_qs(query, keep_blank_values=True, errors="strict", max_num_fields=8)
+    except ValueError:
+        return None
+    allowed_keys = {key, "sa", "rsv_dl"} if platform == "baidu_hot_search" else {key}
+    if params.get(key) != [title] or params.keys() - allowed_keys:
+        return None
+    return f"{base}?{key}={quote(title, safe='')}"
 
 
 def normalize_source_url(value: object) -> str | None:
@@ -87,13 +139,17 @@ class CitationRegistry:
         normalized_url = normalize_source_url(url)
         if normalized_url is None or not isinstance(platform, str):
             return None
-        try:
-            normalized_url = validate_source_url(
-                normalized_url,
-                platform,
-            ).url
-        except SafeFetchError:
-            return None
+        if platform in _BOARD_LINKS or platform in _BOARD_SEARCHES:
+            if detail_status != "title_only":
+                return None
+            normalized_url = _board_link(normalized_url, platform, title)
+            if normalized_url is None:
+                return None
+        else:
+            try:
+                normalized_url = validate_source_url(normalized_url, platform).url
+            except SafeFetchError:
+                return None
 
         message = f"{topic_id}\0{normalized_url}".encode("utf-8")
         digest = hmac.new(

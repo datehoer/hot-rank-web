@@ -98,6 +98,7 @@ class TrendsTest(unittest.IsolatedAsyncioTestCase):
             24,
             self.msg.platform,
             True,
+            top_k=16,
             allowed_sources=self.allowed,
         )
         self.assertEqual(
@@ -105,6 +106,93 @@ class TrendsTest(unittest.IsolatedAsyncioTestCase):
             ["微博热搜出现了吉林冰雪周。"],
         )
         self.assertEqual(events[-1]["type"], "done")
+
+    async def test_final_message_uses_current_search_ids_in_order_of_appearance(self):
+        first = "https://view.inews.qq.com/a/20261229A0DRV900"
+        second = "https://www.pcauto.com.cn/news/5199/51991923.html"
+        self.lookup.return_value.data = [
+            {"id": 1, "source": "tencent_news", "title": "冰雪游", "url": first},
+            {"id": 2, "source": "taipingyang", "title": "冰雪试驾", "url": second},
+        ]
+
+        async def model(**kwargs):
+            prompt = kwargs["input_items"][-1]["content"]
+            self.assertIn('"source_id": "S2"', prompt)
+            self.assertNotIn("https://", prompt)
+            self.assertNotIn("src_", prompt)
+            yield {"type": "response.output_text.delta", "delta": "片段"}
+            yield {
+                "type": "response.completed",
+                "response": {
+                    "output": [{
+                        "type": "message",
+                        "content": [{
+                            "type": "output_text",
+                            "text": "太平洋汽车关注试驾[[source:S2]]，腾讯新闻关注冰雪游"
+                                    "[[source:S1]][[source:S99]]。",
+                        }],
+                    }],
+                    "usage": {"output_tokens": 43},
+                },
+            }
+
+        events = await self.run_query(model)
+        answer = "".join(e["text"] for e in events if e["type"] == "delta")
+        self.assertEqual(answer, "太平洋汽车关注试驾[1]，腾讯新闻关注冰雪游[2]。")
+        self.assertEqual(
+            [e["citation"]["url"] for e in events if e["type"] == "citation"],
+            [second, first],
+        )
+        self.assertEqual(events[-1]["usage"]["output_tokens"], 43)
+        self.moderate.assert_awaited_with(answer)
+
+    async def test_trend_summary_retries_missing_sources_before_using_titles(self):
+        self.lookup.return_value.data[0].update(
+            source="36kr", url="https://www.36kr.com/p/1",
+        )
+        calls = 0
+
+        async def model(**kwargs):
+            nonlocal calls
+            calls += 1
+            text = "36氪关注吉林冰雪周"
+            if calls == 2:
+                self.assertIn("S1", kwargs["input_items"][-1]["content"])
+                text += "[[source:S1]]"
+            yield {"type": "response.output_text.done", "text": text}
+            yield {"type": "response.completed", "response": {"output": []}}
+
+        events = await self.run_query(model)
+        self.assertEqual(calls, 2)
+        self.lookup.assert_awaited_once()
+        self.assertEqual(
+            [e["text"] for e in events if e["type"] == "delta"],
+            ["36氪关注吉林冰雪周[1]"],
+        )
+
+    async def test_incomplete_stream_never_publishes_partial_answer(self):
+        async def model(**kwargs):
+            yield {"type": "response.output_text.delta", "delta": "微博热搜内容未完成"}
+            yield {"type": "response.incomplete"}
+
+        events = await self.run_query(model)
+        answer = "".join(e["text"] for e in events if e["type"] == "delta")
+        self.assertNotIn("未完成", answer)
+        self.assertIn("吉林冰雪周", answer)
+        self.assertEqual(events[-1], {"type": "done", "usage": {}})
+
+    def test_focus_prefers_named_topic_only_with_enough_cross_platform_matches(self):
+        question = "今天各个平台都在聊哪些航天话题？"
+        rows = [
+            {"source": "A", "title": "航天发布会"},
+            {"source": "A", "title": "航天员训练"},
+            {"source": "B", "title": "航天器升空"},
+            {"source": "C", "title": "民航客机"},
+        ]
+        focus = search_rankings._focus_trends
+        self.assertEqual(focus(question, rows), rows[:3])
+        self.assertEqual(focus(question, rows[1:]), rows[1:])
+        self.assertEqual(focus("今天各个平台有哪些话题？", rows), rows)
 
     async def test_failed_summary_returns_moderated_titles_and_no_unverified_links(
         self,
@@ -164,6 +252,9 @@ class TrendsTest(unittest.IsolatedAsyncioTestCase):
         self.msg.content = "冰雪旅游"
         await search_rankings.get_rank_data(None, self.msg)
         self.planner.assert_awaited_once()
+        self.assertEqual(
+            self.planner.await_args.kwargs["model_name"], search_rankings.AGENT_SEARCH_MODEL,
+        )
         self.lookup.assert_awaited_once_with(
             None,
             self.msg.content,
