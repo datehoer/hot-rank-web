@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from app import app
+from hotrank.agent.source_config import parse_allowed_query_sources
 from hotrank.infrastructure import limiter
 
 
@@ -43,6 +44,39 @@ class AgentApiValidationTest(unittest.TestCase):
     def test_session_mismatch_returns_400(self):
         response = self._post(self._message(session_id="other"))
         self.assertEqual(response.status_code, 400)
+
+    def test_default_selection_can_be_submitted_without_dropping_sources(self):
+        allowed = parse_allowed_query_sources(None)
+        with patch(
+            "hotrank.routers.agent.get_allowed_query_sources",
+            AsyncMock(return_value=allowed),
+        ):
+            config = self.client.get("/agent/config/sources").json()
+        self.assertEqual(config["default_selected"], allowed)
+        payload = self._message(
+            content="今天各个平台都在聊哪些冰雪话题？",
+            platform=config["default_selected"],
+        )
+        with patch(
+            "hotrank.routers.agent.agent_response",
+            return_value=iter(['event: done\ndata: {}\n\n']),
+        ) as stream:
+            response = self._post(payload, allowed=allowed)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("event: done", response.text)
+        self.assertEqual(stream.call_args.args[1].platform, allowed)
+
+    def test_source_limits_preserve_validation(self):
+        allowed = parse_allowed_query_sources(None)
+        for selected, reason in [
+            ([], "too_short"),
+            ([allowed[0], allowed[0]], "value_error"),
+            (allowed + ["another_source"], "too_long"),
+        ]:
+            with self.subTest(reason=reason):
+                response = self._post(self._message(platform=selected), allowed=allowed)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["detail"][0]["type"], reason)
 
     def test_invalid_platform_returns_422(self):
         response = self._post(self._message(platform=["__evil__"]))
