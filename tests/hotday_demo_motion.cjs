@@ -53,10 +53,34 @@ async function check(m) {
       page.route(url, (r) =>
         r.fulfill({ json, headers: { "access-control-allow-origin": "*" } }),
       );
+    const sources = Array.from({ length: 112 }, (_, i) => `source-${i}`);
     await route("**/agent/config/sources", {
-      sources: ["B站热榜"],
-      default_selected: ["B站热榜"],
+      sources,
+      default_selected: sources,
       labels: {},
+    });
+    const messages = [];
+    await page.route("**/agent/sessions/*/message", (r) => {
+      messages.push(r.request().postDataJSON());
+      const headers = { "access-control-allow-origin": "*" };
+      if (messages.length === 1) {
+        const detail = m
+          ? { code: "QUERY_SOURCE_NOT_ALLOWED", message: "查询来源不可用。" }
+          : [
+              {
+                loc: ["body", "platform"],
+                type: "too_long",
+                ctx: { max_length: 100 },
+                input: sources,
+              },
+            ];
+        return r.fulfill({ status: 422, json: { detail }, headers });
+      }
+      return r.fulfill({
+        contentType: "text/event-stream",
+        headers,
+        body: 'event: delta\ndata: {"text":"冰雪测试回答"}\n\nevent: done\ndata: {}\n\n',
+      });
     });
     await route("**/yellowCalendar", {
       code: 200,
@@ -116,6 +140,19 @@ async function check(m) {
     assert.deepEqual(await measure(".platforms-grid"), base, "AI shifted list");
     await click(".ed-picker");
     await click(".ed-sources header button");
+    const question = "今天各个平台都在聊哪些冰雪话题？";
+    await page.getByRole("button", { name: question }).click();
+    const alert = await first(".ed-turn [role=alert]").innerText();
+    assert.match(alert, m ? /重新选择查询来源/ : /最多查询 100 个来源/);
+    assert.doesNotMatch(alert, /\[object Object\]|source-0/);
+    await page.getByRole("button", { name: "重新尝试" }).click();
+    await first(".ed-feedback").waitFor();
+    assert.equal(await first(".ed-answer").innerText(), "冰雪测试回答");
+    assert.equal(messages.length, 2);
+    for (const message of messages) {
+      assert.equal(message.content, question);
+      assert.deepEqual(message.platform, sources);
+    }
     await click(m ? ".ed-back" : ".ed-close");
     await first(".ed-assistant").waitFor({ state: "detached" });
     assert.deepEqual(await measure(".platforms-grid"), base, "AI return");

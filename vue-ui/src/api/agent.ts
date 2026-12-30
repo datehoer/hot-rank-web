@@ -19,6 +19,45 @@ export interface AgentMessagePayload {
   session_id: string
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// FastAPI returns a validation list or a structured detail. Never display its
+// input field, which may contain the reader's question or the entire catalog.
+export function agentErrorMessage(body: unknown, fallback: string, language: string): string {
+  if (typeof body === 'string') return body.trim() || fallback
+  if (!isRecord(body)) return fallback
+  const en = language === 'en'
+  const detail = Array.isArray(body.detail) ? body.detail[0] : body.detail
+  if (isRecord(detail)) {
+    const field = Array.isArray(detail.loc) ? detail.loc[1] : undefined
+    if (field === 'platform' || detail.code === 'QUERY_SOURCE_NOT_ALLOWED') {
+      const max = isRecord(detail.ctx) && detail.ctx.max_length
+      if (detail.type === 'too_long' && typeof max === 'number') {
+        return en
+          ? `Select up to ${max} sources and try again.`
+          : `一次最多查询 ${max} 个来源，请减少选择后重试。`
+      }
+      return en ? 'Check your selected sources and try again.' : '请重新选择查询来源后再试。'
+    }
+    if (field === 'content' && detail.type === 'string_too_long') {
+      return en ? 'Shorten your question and try again.' : '问题太长，请缩短后重试。'
+    }
+  }
+  const error = isRecord(body.data) ? body.data.error : undefined
+  const messages = [
+    body.message,
+    body.msg,
+    isRecord(detail) ? detail.message : detail,
+    isRecord(detail) ? detail.msg : undefined,
+    isRecord(error) ? error.message : undefined,
+  ]
+  for (const message of messages) {
+    if (typeof message === 'string' && message.trim()) return message.trim()
+  }
+  return fallback
+}
+
 export const getAgentSourceConfig = async (): Promise<AgentSourceConfig> => {
   const response = await fetch(`${API_BASE_URL}/agent/config/sources`, {
     headers: { Accept: 'application/json' },
@@ -56,6 +95,7 @@ export const streamAgentMessage = async (
   payload: AgentMessagePayload,
   signal: AbortSignal,
   onEvent: (event: AgentStreamEvent) => void,
+  language = 'zh-CN',
 ): Promise<void> => {
   const response = await fetch(
     `${API_BASE_URL}/agent/sessions/${encodeURIComponent(sessionId)}/message`,
@@ -71,14 +111,12 @@ export const streamAgentMessage = async (
   )
 
   if (!response.ok) {
-    let message = `请求失败（HTTP ${response.status}）`
-    try {
-      const body = await response.json()
-      message = body?.message || body?.detail || message
-    } catch {
-      // Keep the HTTP fallback when the upstream response is not JSON.
-    }
-    throw new Error(message)
+    const fallback =
+      language === 'en'
+        ? `Request failed (HTTP ${response.status}). Please try again.`
+        : `请求失败（HTTP ${response.status}），请稍后重试。`
+    const body: unknown = await response.json().catch(() => null)
+    throw new Error(agentErrorMessage(body, fallback, language))
   }
 
   if (!response.body) {

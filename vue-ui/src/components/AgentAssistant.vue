@@ -16,6 +16,7 @@ import {
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
 import {
+  agentErrorMessage,
   cancelAgentRun,
   getAgentSourceConfig,
   streamAgentMessage,
@@ -555,7 +556,7 @@ const handleStreamEvent = (event: AgentStreamEvent) => {
     }
   } else if (event.event === 'warning') {
     if (activeTurn.value) {
-      activeTurn.value.warning = String(event.data.message || '')
+      activeTurn.value.warning = agentErrorMessage(event.data, '', language.value)
     }
   } else if (event.event === 'done') {
     streamEnded.value = true
@@ -569,9 +570,10 @@ const handleStreamEvent = (event: AgentStreamEvent) => {
     })
   } else if (event.event === 'error') {
     streamEnded.value = true
-    const message = String(
-      event.data.message ||
-        ui('热点助手暂时无法回答，请重试', 'The assistant is unavailable. Please try again.'),
+    const message = agentErrorMessage(
+      event.data,
+      ui('热点助手暂时无法回答，请重试', 'The assistant is unavailable. Please try again.'),
+      language.value,
     )
     const errorCode = String(event.data.code || 'UNKNOWN')
     if (activeTurn.value) {
@@ -636,6 +638,7 @@ const send = async () => {
       },
       controller.value.signal,
       handleStreamEvent,
+      language.value,
     )
 
     if (!streamEnded.value) {
