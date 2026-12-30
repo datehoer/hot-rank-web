@@ -18,8 +18,11 @@ import { category, categories, loadBoards, normalizeBoards } from './feed'
 
 import RankingColumn from './RankingColumn.vue'
 import ReaderTools from './ReaderTools.vue'
-import { pressPages, switchPage, type PressPage } from './readerMotion'
+import { resolvePressPage, switchPage, type PressPage } from './readerMotion'
 import PressPreview from './PressPreview.vue'
+import PressLibrary from './PressLibrary.vue'
+import ReaderSubscription from './ReaderSubscription.vue'
+import { newsletterEnabled, useIssueText, useLatestIssue } from './newsletter'
 import BoardDetail from './BoardDetail.vue'
 import './edition.css'
 
@@ -44,7 +47,15 @@ watch(
   },
   { immediate: true },
 )
-const press = ref<PressPage | null>(null)
+const pressRoute = shallowRef<ReturnType<typeof resolvePressPage>>(null)
+const press = computed(() => pressRoute.value?.page ?? null)
+const pressKey = ref('')
+const pressPart = ref('')
+const { latest, refreshIssue } = useLatestIssue()
+const { label, date, count } = useIssueText()
+watch(press, (page) => {
+  if (!page || page === 'read' || page === 'subscribe') void refreshIssue()
+})
 const tools = ref<InstanceType<typeof ReaderTools>>()
 const menuOpen = ref(false)
 const banner = preference('show-edition', true)
@@ -152,9 +163,9 @@ function goHome() {
   if (failed.value) void refresh()
   setRoute(false, true)
 }
-function restoreMailPosition() {
+function restorePressPosition() {
   const saved = history.state?.readerY
-  if (press.value === 'mail' && saved > 0 && window.scrollY < saved)
+  if (press.value && saved > 0 && window.scrollY < saved)
     window.scrollTo({ top: saved, behavior: 'instant' })
 }
 function openNews() {
@@ -225,7 +236,7 @@ function chooseCategory(name: string) {
 let depth = 0
 function setRoute(initial = false, home = false) {
   const [name, subpage, key, position] = location.hash.slice(1).split('/')
-  const page = pressPages.includes(subpage as PressPage) ? (subpage as PressPage) : null
+  const page = resolvePressPage(subpage)
   // Resolve old design bookmarks to the live reader. Keep links to real sections.
   const known = page || subpage === 'news' || subpage === 'board' || subpage === 'category'
   if (location.hash && (name !== 'live' || (subpage && !known))) {
@@ -253,7 +264,9 @@ function setRoute(initial = false, home = false) {
     selectedName.value = board
     startIndex.value = Math.max(0, Number(position) || 0)
     newsPage.value = subpage === 'news'
-    press.value = page
+    pressRoute.value = page
+    pressKey.value = key || ''
+    pressPart.value = position || ''
     panel.value = null
   }
   if (initial) apply()
@@ -314,6 +327,7 @@ function restoreBanner() {
 }
 function reloadBoards() {
   panel.value = null
+  void refreshIssue()
   void refresh(true)
 }
 if (browser) {
@@ -362,10 +376,34 @@ function manage() {
       @assistant="showAI"
       @news="openNews"
     />
+    <PressLibrary
+      v-if="pressRoute?.view === 'publication'"
+      :key="pressRoute.page + readingKey"
+      :page="pressRoute.page"
+      :entry="pressKey"
+      :before="pressPart"
+      :latest="latest"
+      @navigate="navigate"
+      @retry="refreshIssue"
+      @ready="restorePressPosition"
+      @close="back"
+    />
+    <ReaderSubscription
+      v-else-if="pressRoute?.view === 'subscription'"
+      :key="pressRoute.page + readingKey"
+      :page="pressRoute.page"
+      :token="pressKey"
+      :selection="pressPart"
+      @manage="setRoute()"
+      :latest="latest"
+      @navigate="navigate"
+      @retry="refreshIssue"
+      @close="back"
+    />
     <PressPreview
-      @mail-ready="restoreMailPosition"
-      v-if="press"
-      :page="press"
+      v-else-if="pressRoute?.view === 'sample'"
+      @mail-ready="restorePressPosition"
+      :page="pressRoute.page"
       @navigate="openPress"
       @close="back"
     />
@@ -402,9 +440,13 @@ function manage() {
         <aside
           v-if="banner && tab === '全部'"
           class="issue-strip"
-          :aria-label="text('往期选读', 'From the archive')"
+          :aria-label="
+            newsletterEnabled
+              ? text('全球早晚刊', 'Daily editions')
+              : text('往期选读', 'From the archive')
+          "
         >
-          <button class="teaser" @click="openPress('read')">
+          <button v-if="!newsletterEnabled" class="teaser" @click="openPress('read')">
             <span>{{ text('往期选读 · 013', 'Archive · 013') }}</span>
             <strong class="desktop-only">{{
               text(
@@ -416,8 +458,50 @@ function manage() {
               text('从太空看海面闪光', 'Ocean glint from space')
             }}</strong>
           </button>
+          <button
+            v-else-if="latest.status === 'ready'"
+            class="teaser"
+            :title="latest.value.summary"
+            @click="openPress('read')"
+          >
+            <img
+              v-if="latest.value.cover"
+              class="teaser-cover"
+              :key="latest.value.id"
+              :src="latest.value.cover"
+              alt=""
+              @error="($event.target as HTMLImageElement).hidden = true"
+            />
+            <span>{{ label(latest.value.slot) }} · {{ latest.value.number }}</span>
+            <strong lang="zh-CN">{{ latest.value.title }}</strong>
+            <small class="desktop-only">
+              {{ date(latest.value.date) }} · {{ count(latest.value) }}
+            </small>
+          </button>
+          <span v-else-if="latest.status === 'loading'" role="status">{{
+            text('正在读入最新一期…', 'Loading latest issue…')
+          }}</span>
+          <button v-else class="teaser" @click="refreshIssue">
+            {{
+              latest.code === 404
+                ? text('暂无刊物，刷新', 'No issues yet · Refresh')
+                : text('刊物加载失败，重试', 'Could not load · Retry')
+            }}
+          </button>
           <div class="issue-buttons">
-            <button class="try" @click="openPress('read')">
+            <a
+              v-if="newsletterEnabled && latest.status === 'ready'"
+              class="desktop-only"
+              :href="latest.value.items[0].sources[0].url"
+              target="_blank"
+              rel="noopener noreferrer"
+              >{{ text('原文 ↗', 'Source ↗') }}</a
+            >
+            <button
+              v-if="!newsletterEnabled || latest.status === 'ready'"
+              class="try"
+              @click="openPress('read')"
+            >
               {{ text('阅读', 'Read') }}<span aria-hidden="true">→</span>
             </button>
             <button

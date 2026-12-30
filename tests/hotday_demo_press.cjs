@@ -1,5 +1,6 @@
 // Run with Playwright. Pass a local preview build directory or a demo URL, then optionally a screenshot directory.
-// Requests that could submit information are blocked. Check archived content and recovery from retired routes.
+// With the subscription feature off, even the new URLs must stay read-only.
+// No API requests, enrollment UI, or simulated success screens may appear.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -23,6 +24,8 @@ async function test(browser, width, height, en = false) {
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/press/"))
+      errors.push("Unexpected press API call on a read-only build");
     if (request.method() !== "GET" && request.resourceType() !== "ping") {
       if (!url.pathname.startsWith("/cdn-cgi/"))
         errors.push("Unexpected transmission: " + url.pathname);
@@ -179,6 +182,12 @@ async function test(browser, width, height, en = false) {
       "contact",
       "subscribe",
       "manage",
+      "manage/sample",
+      "confirm/sample",
+      "unsubscribe/sample",
+      "feedback/sample/3",
+      "archive",
+      "issue/1",
       "verify",
       "pending",
       "unsubscribe",

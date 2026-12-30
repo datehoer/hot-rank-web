@@ -1,0 +1,38 @@
+[Unit]
+Description=HotDay isolated newsletter preview
+After=network-online.target
+StartLimitBurst=3
+StartLimitIntervalSec=120
+
+[Service]
+DynamicUser=yes
+StateDirectory=hotday-preview
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/hotday-preview
+LoadCredential=resend:/etc/hotday-preview/resend.key
+LoadCredential=recipient:/etc/hotday-preview/demo-recipient
+LoadCredential=admin:/etc/hotday-preview/demo-admin.key
+Environment=LANG=C.UTF-8
+ExecStart=/opt/hotday-preview/venv/bin/python -B -E -s -m hotrank.newsletter.demo
+Restart=on-failure
+RestartSec=6
+TimeoutStopSec=45
+KillMode=mixed
+NoNewPrivileges=true
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=650M
+TasksMax=100
+
+[Install]
+WantedBy=multi-user.target

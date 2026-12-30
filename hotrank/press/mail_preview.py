@@ -22,7 +22,8 @@ def link(url, label, color=INK):
             f'style="color:{color};text-decoration:none">{escape(label)}</a>')
 
 
-def render(digest, metrics, images, summary=()):
+def render(digest, metrics, images, summary=(), *, reader_intro=None, reader_links=()):
+    """Share only the masthead and article layout with the public edition."""
     n = metrics['number']
     items = digest['items']
     if (not items or len(items) != metrics['articles'] or
@@ -34,10 +35,12 @@ def render(digest, metrics, images, summary=()):
     weekday = '一二三四五六日'[day.weekday()]
     stamp = f'{day:%Y.%m.%d}　星期{weekday}'
     title = f'HotDay 全球{edition} · 第 {n} 期'
-    intro = f"{len(items)} 条新闻，{metrics['pages']} 页完整杂志见 PDF 附件。"
-    cost = f"制作耗时 {metrics['elapsed_s']/60:.1f} 分钟 · 模型费用 ${metrics['usd']:.6f}"
-    if metrics['pending']:
-        cost += f"（另有 {metrics['pending']} 笔待核）"
+    if reader_intro is None:
+        intro = f"{len(items)} 条新闻，{metrics['pages']} 页完整杂志见 PDF 附件。"
+        reading_note = f"本期共 {len(items)} 条新闻，点击标题或来源即可阅读原文。"
+    else:
+        intro = reader_intro
+        reading_note = reader_intro
     plain = [title, stamp, intro, '']
     html = [f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -61,7 +64,7 @@ body,table,td{{-webkit-text-size-adjust:100%}} img{{border:0;display:block}} a:h
 }}
 </style></head>
 <body style="margin:0;background:#fffefa;color:{INK};font-family:{FONT}">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">{escape(items[0]['sentence'])}　{intro}</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">{escape(items[0]['sentence'])}　{escape(intro)}</div>
 {TABLE}<tr><td align="center">
 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;table-layout:fixed;background:#fffefa;text-align:left;font-family:{FONT};color:{INK}">
@@ -88,6 +91,7 @@ body,table,td{{-webkit-text-size-adjust:100%}} img{{border:0;display:block}} a:h
                       *(s['name'] + ' ' + s['url'] for s in sources), ''])
         label = escape(section)
         if idx == 1:
+            lead = '封面故事' if reader_intro is not None and label == '封面故事' else '封面故事　/　' + label
             image = ''
             if 'cover' in images:
                 image = (f'<td width="36%" valign="middle" align="center" class="stack">'
@@ -97,13 +101,13 @@ body,table,td{{-webkit-text-size-adjust:100%}} img{{border:0;display:block}} a:h
             pad = 'class="stack leadpad" style="padding-left:24px"' if image else ''
             html.append(f"""{TABLE}<tr>{image}
 <td {pad} valign="middle">
-<div class="lead" style="color:{RED};font-size:13px;font-weight:bold;letter-spacing:1px">01　/　封面故事　/　{label}</div>
+<div class="lead" style="color:{RED};font-size:13px;font-weight:bold;letter-spacing:1px">01　/　{lead}</div>
 <h1 class="feature" style="margin:14px 0;font:bold 29px/1.34 {SERIF}">{heading}</h1>
 <p class="leadtext" style="margin:0 0 14px;max-width:48em;font-size:16px;line-height:1.7;color:#364453">{sentence}</p>
 <div style="font-size:14px;line-height:24px;font-weight:bold;color:{RED}">阅读原文　{source_links}</div></td>
 </tr></table></td></tr>
 <tr><td class="pad" style="padding:0 3%">
-<div style="font-size:13px;color:#5e6570;line-height:1.7;padding:18px 0">本期共 {len(items)} 条新闻，点击标题或来源即可阅读原文。</div>""")
+<div style="font-size:13px;color:#5e6570;line-height:1.7;padding:18px 0">{escape(reading_note)}</div>""")
             continue
         if idx == 2 or item['section'] != items[idx-2]['section']:
             html.append(f'<h2 style="border-top:3px solid {INK};margin:0;padding:14px 0 12px;font:bold 23px/1.4 {SERIF}">{label}</h2>')
@@ -126,6 +130,18 @@ body,table,td{{-webkit-text-size-adjust:100%}} img{{border:0;display:block}} a:h
             left = True
         else:
             left = False
+    if reader_intro is not None:
+        # Never include the trial summary, production metrics or private footer in reader mail.
+        plain.extend(f'{label}  {url}' for label, url in reader_links)
+        html.append(f'</td></tr><tr><td class="pad" bgcolor="{PAPER}" '
+                    'style="padding:24px 3%;font-size:16px;line-height:2.4;font-weight:bold">')
+        for label, url in reader_links:
+            html.append(f'<span style="display:inline-block;margin-right:18px">{link(url, label, RED)}</span>')
+        html.append('</td></tr></table></td></tr></table></body></html>')
+        return '\n'.join(plain), '\n'.join(html)
+    cost = f"制作耗时 {metrics['elapsed_s']/60:.1f} 分钟 · 模型费用 ${metrics['usd']:.6f}"
+    if metrics['pending']:
+        cost += f"（另有 {metrics['pending']} 笔待核）"
     if summary:
         plain.extend([*summary, ''])
         html.append(f'<div style="border-top:3px solid {INK};padding:20px 0;line-height:1.9">'

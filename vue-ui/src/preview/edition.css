@@ -649,3 +649,31 @@ html.dark body {
     color: inherit;
   }
 }
+
+.teaser small {
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .teaser small.desktop-only {
+    display: none;
+  }
+}
+.teaser-cover {
+  width: 24px;
+  height: 34px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+@media (max-width: 520px) {
+  .teaser-cover {
+    display: none;
+  }
+}
+
+/* Leave the compact header's feedback link in the tools menu on narrow screens. */
+@media (max-width: 400px) {
+  html[data-newsletter='on'] .in-english .reader-actions .contact {
+    display: none;
+  }
+}

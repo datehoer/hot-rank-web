@@ -1,7 +1,20 @@
 import { nextTick } from 'vue'
 
-export const pressPages = ['read', 'story', 'mail'] as const
-export type PressPage = (typeof pressPages)[number]
+import { newsletterEnabled, publicationPages, subscriptionPages } from './newsletter'
+
+const archivedPages = ['read', 'story', 'mail'] as const
+export type PressPage = (typeof archivedPages)[number]
+export function resolvePressPage(page: string) {
+  // Bookmarks to the original story and email always refer to the same public sample.
+  if (newsletterEnabled) {
+    const publication = publicationPages.find((name) => page === name)
+    if (publication) return { view: 'publication', page: publication } as const
+    const subscription = subscriptionPages.find((name) => page === name)
+    if (subscription) return { view: 'subscription', page: subscription } as const
+  }
+  const sample = archivedPages.find((name) => page === name)
+  return sample ? ({ view: 'sample', page: sample } as const) : null
+}
 
 let active: ViewTransition | undefined
 let sequence = 0

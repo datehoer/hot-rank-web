@@ -1,0 +1,125 @@
+.press-live {
+  max-width: 1000px;
+  margin: auto;
+  padding: clamp(22px, 3vw, 40px) 0 72px;
+  font: 400 var(--text-body) / 1.65 var(--sans);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  text-align: left;
+  outline: none;
+  --headline: var(--navy);
+}
+.dark .press-live {
+  --headline: var(--ink);
+}
+.press-live :where(a, button) {
+  cursor: pointer;
+  text-underline-offset: 4px;
+  scroll-margin-top: calc(var(--header-height) + 12px);
+}
+.press-live :where(a, button):hover {
+  text-decoration: underline;
+}
+.press-live :is(a, button, input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.press-live :disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.press-live .accent {
+  color: var(--accent);
+}
+.press-live .caption {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.press-live .row {
+  display: flex;
+  align-items: center;
+  gap: 8px 24px;
+  flex-wrap: wrap;
+}
+.press-live .spread {
+  justify-content: space-between;
+}
+.press-live .title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: 700 20px/32px var(--serif);
+}
+.press-live .title button {
+  padding: 10px;
+  margin: -10px;
+}
+.dark .press-live .title button img {
+  filter: brightness(2);
+}
+.press-live .primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--navy);
+  color: white;
+  border-radius: 5px;
+  min-height: 44px;
+  padding: 8px 18px;
+  font-weight: 500;
+}
+.dark .press-live .primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+.press-live .primary:hover {
+  text-decoration: none;
+  background: var(--accent);
+}
+.press-live .headline {
+  color: var(--headline);
+  font: 700 clamp(30px, 3vw, 42px) / 1.38 var(--serif);
+  text-wrap: balance;
+}
+.press-live .summary {
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1.75;
+}
+.press-live .state {
+  margin-block: 28px;
+  padding: 50px 0;
+  text-align: center;
+  color: var(--muted);
+  border-block: 1px solid var(--rule);
+}
+.press-live .state button {
+  display: block;
+  margin: 8px auto;
+  min-height: 40px;
+  color: var(--accent);
+}
+@media (max-width: 900px) {
+  .press-live {
+    max-width: 620px;
+  }
+  .press-live .headline {
+    font-size: clamp(22px, 5.9vw, 28px);
+  }
+  .press-live .summary {
+    font-size: var(--text-body);
+  }
+  .press-live .row {
+    gap: 8px 16px;
+  }
+}
+@media (max-width: 420px) {
+  .press-live .title {
+    font-size: 18px;
+    gap: 8px;
+  }
+  .press-live .primary {
+    padding-inline: 12px;
+  }
+}

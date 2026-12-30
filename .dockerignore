@@ -8,3 +8,5 @@ vue-ui/dist
 __pycache__
 *.pyc
 *.log
+.venv-press/
+.press-local/

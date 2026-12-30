@@ -1,0 +1,410 @@
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+h4,
+p,
+dl,
+dd {
+  margin: 0;
+}
+.desk {
+  width: min(1320px, 94%);
+  margin: auto;
+  padding-bottom: 60px;
+  font: 16px/1.55 var(--sans);
+  overflow-wrap: anywhere;
+}
+.desk h1,
+.desk h2,
+.desk h3 {
+  font-family: var(--serif);
+  line-height: 1.35;
+}
+.desk h1 {
+  font-size: 22px;
+  margin-left: 8px;
+}
+.desk h2 {
+  font-size: clamp(23px, 2.1vw, 30px);
+}
+.desk h3 {
+  font-size: 22px;
+  margin-block: 10px;
+}
+.desk h4 {
+  margin: 24px 0 10px;
+  font-size: 16px;
+}
+.desk button,
+.desk a,
+.desk input {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: none;
+}
+.desk button,
+.desk a,
+.desk summary {
+  cursor: pointer;
+}
+.desk button,
+.desk input {
+  min-height: 42px;
+}
+.desk input {
+  min-width: 0;
+  border: 1px solid var(--rule);
+  padding: 5px 10px;
+  display: block;
+}
+.desk :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.desk a:hover,
+.desk button:hover:not(:disabled),
+.desk .kicker,
+.desk summary:hover,
+.desk h2 span,
+.desk h4 span,
+.desk .logo span,
+.desk .message strong,
+.desk .rejections h3 {
+  color: var(--accent);
+}
+.desk button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.desk button.primary,
+.desk button.outline {
+  padding: 6px 15px;
+  border: 1px solid var(--ink);
+}
+.desk button.primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+.desk button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--paper);
+}
+.desk .line,
+.desk nav,
+.desk .commands,
+.desk .range,
+.desk .resend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+}
+.desk .line {
+  justify-content: space-between;
+}
+.desk header.line {
+  justify-content: flex-start;
+  padding: 14px 0;
+  border-bottom: 3px double var(--ink);
+}
+.desk header nav {
+  margin-left: auto;
+}
+.desk .logo {
+  font:
+    400 clamp(38px, 3.4vw, 52px) / 1.2 'DM Serif Display',
+    serif;
+  letter-spacing: -0.042em;
+}
+.desk .overview {
+  margin: 28px 0 18px;
+}
+.desk .overview p,
+.desk time,
+.desk .note,
+.desk .meta,
+.desk small,
+.desk .empty,
+.desk .login p:not(.kicker),
+.desk details p {
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.desk .range {
+  align-items: end;
+  font-size: 15px;
+}
+.desk .range label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.desk .range input {
+  width: 146px;
+}
+.desk .metrics {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  border-block: 1px solid var(--rule);
+  row-gap: 12px;
+  padding: 16px 0;
+}
+.desk .people {
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+}
+.desk .metrics div {
+  border-right: 1px solid var(--rule);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.desk .metrics dt {
+  font-size: 14px;
+  color: var(--muted);
+}
+.desk .metrics dd {
+  font:
+    400 28px/1.25 'Source Serif 4',
+    serif;
+  margin-top: 6px;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.desk .people dd {
+  font-size: 34px;
+}
+.desk .metrics div:last-child {
+  border: 0;
+}
+.desk .people div:nth-child(3) dd,
+.desk .metrics .attention {
+  color: var(--accent);
+}
+.desk .note {
+  margin: 10px 0;
+}
+.desk .workspace {
+  margin-top: 28px;
+  border-top: 2px solid var(--ink);
+  padding-top: 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 28%) minmax(0, 1fr);
+  gap: 3%;
+}
+.desk aside {
+  border-right: 1px solid var(--rule);
+  padding-right: 9%;
+}
+.desk .issue-list {
+  margin-top: 14px;
+}
+.desk .issue-list button {
+  width: 100%;
+  display: block;
+  text-align: left;
+  padding: 15px 0;
+  border-top: 1px solid var(--rule);
+}
+.desk .issue-list [aria-current='true'] {
+  color: var(--accent);
+  border-top-color: currentColor;
+}
+.desk .issue-list .headline {
+  display: block;
+  margin: 5px 0;
+  font: 600 18px/1.45 var(--serif);
+}
+.desk .rejections {
+  border-top: 1px solid var(--ink);
+  margin-top: 18px;
+  padding-top: 4px;
+}
+.desk .rejections p {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.desk .commands {
+  padding-top: 5px;
+  gap: 8px 20px;
+}
+.desk .commands a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.desk .extras {
+  display: flex;
+  gap: 8px 22px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  font-size: 15px;
+}
+.desk .extras b {
+  margin-left: 4px;
+}
+.desk .records {
+  margin-top: 22px;
+  border-bottom: 1px solid var(--rule);
+}
+.desk .records button {
+  border-bottom: 2px solid transparent;
+  min-height: 48px;
+}
+.desk .records [aria-pressed='true'] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.desk .event,
+.desk details,
+.desk .empty {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.desk summary .line {
+  display: inline-flex;
+  width: calc(100% - 26px);
+  vertical-align: top;
+}
+.desk details p {
+  padding-top: 8px;
+}
+.desk details button {
+  margin: 12px 12px 0 0;
+}
+.desk .resend {
+  align-items: end;
+  gap: 6px;
+  font-size: 15px;
+  margin-top: 10px;
+}
+.desk .resend label {
+  flex: 1 1 260px;
+}
+.desk .resend input,
+.desk .login input {
+  width: 100%;
+  margin-top: 6px;
+}
+.desk .login {
+  margin: clamp(36px, 10vh, 120px) auto 24px;
+  width: min(100%, 430px);
+  border-block: 1px solid var(--ink);
+  padding: 26px 0;
+}
+.desk .login h2 {
+  margin: 8px 0 15px;
+}
+.desk .login label {
+  display: block;
+  margin-top: 30px;
+}
+.desk .login button {
+  width: 100%;
+  margin-top: 15px;
+}
+.desk .message {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  padding: 10px 0;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+}
+.desk .message button {
+  text-decoration: underline;
+}
+@media (max-width: 1150px) {
+  .desk .metrics:not(.people) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .desk .metrics:not(.people) div:nth-child(4n) {
+    border-right: 0;
+  }
+}
+@media (max-width: 850px) {
+  .desk {
+    width: 91%;
+  }
+  .desk .people {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .desk .people div:nth-child(3n) {
+    border-right: 0;
+  }
+  .desk .people dd {
+    font-size: 27px;
+  }
+  .desk .workspace {
+    display: block;
+  }
+  .desk aside {
+    padding: 0 0 20px;
+    border-right: none;
+    border-bottom: 2px solid var(--ink);
+  }
+  .desk .panel {
+    margin-top: 18px;
+  }
+  .desk .issue-list {
+    max-height: 250px;
+    overflow: auto;
+  }
+  .desk .range {
+    gap: 8px 12px;
+  }
+  .desk .range label {
+    display: block;
+    flex: 1 1 115px;
+    min-width: 0;
+  }
+  .desk .range input {
+    width: 100%;
+    font-size: 15px;
+    padding-inline: 4px;
+  }
+  .desk .overview {
+    margin-top: 16px;
+  }
+  .desk header.line {
+    gap: 5px 10px;
+  }
+  .desk .commands {
+    font-size: 15px;
+  }
+  .desk .metrics dt {
+    font-size: 13px;
+  }
+}
+@media (max-width: 480px) {
+  .desk header nav {
+    margin: 0;
+    justify-content: space-between;
+    width: 100%;
+  }
+  .desk .range label {
+    flex-basis: 40%;
+  }
+  .desk .records {
+    gap: 12px;
+    font-size: 14px;
+  }
+  .desk .metrics:not(.people) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .desk .metrics:not(.people) div:nth-child(2n) {
+    border-right: 0;
+  }
+}

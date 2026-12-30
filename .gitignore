@@ -41,3 +41,7 @@ rss_feed*.xml
 # 测试残留
 test-results/
 
+
+# Local newsletter sandbox (includes local-only messages and links)
+.venv-press/
+.press-local/

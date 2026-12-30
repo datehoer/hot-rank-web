@@ -1,0 +1,58 @@
+CREATE SCHEMA IF NOT EXISTS newsletter;
+SET LOCAL search_path = newsletter;
+CREATE TABLE IF NOT EXISTS clock (singleton bool PRIMARY KEY DEFAULT true CHECK(singleton), frozen timestamptz);
+CREATE SEQUENCE IF NOT EXISTS publish_seq;
+CREATE TABLE IF NOT EXISTS issues (
+ id bigserial PRIMARY KEY, number text UNIQUE NOT NULL, date date NOT NULL, slot text NOT NULL CHECK(slot IN ('morning','evening')),
+ version integer NOT NULL CHECK(version>0), validated boolean NOT NULL, state text NOT NULL CHECK(state IN ('private','published','withdrawn')),
+ publication bigint UNIQUE, published_at timestamptz, items jsonb NOT NULL, minutes int NOT NULL, pdf bytea NOT NULL, cover bytea,
+ UNIQUE(date,slot), CHECK(state<>'published' OR (validated AND published_at IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS rejections (
+ id bigserial PRIMARY KEY, number text NOT NULL, reason text NOT NULL, created_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS subscribers (
+ id bigserial PRIMARY KEY, email text UNIQUE NOT NULL, status text NOT NULL CHECK(status IN ('pending','active','paused','unsubscribed')),
+ slot text NOT NULL DEFAULT 'both' CHECK(slot IN ('both','morning','evening')),
+ format text NOT NULL DEFAULT 'light' CHECK(format IN ('light','full','brief')),
+ weekdays boolean NOT NULL DEFAULT false, lang text NOT NULL DEFAULT 'zh' CHECK(lang IN ('zh','en')),
+ created_at timestamptz NOT NULL, confirmed_at timestamptz, eligible_since timestamptz, eligible_after_issue bigint NOT NULL DEFAULT 0, paused_until timestamptz,
+ unsubscribed_at timestamptz, suppressed text
+);
+CREATE TABLE IF NOT EXISTS tokens (
+ preferences jsonb, correction_digest text UNIQUE, digest text PRIMARY KEY, subscriber_id bigint NOT NULL REFERENCES subscribers, purpose text NOT NULL,
+ issue_id bigint REFERENCES issues, expires_at timestamptz NOT NULL, used_at timestamptz, created_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback (
+ subscriber_id bigint REFERENCES subscribers, issue_id bigint REFERENCES issues, rating int NOT NULL CHECK(rating BETWEEN 1 AND 3),
+ comment text NOT NULL, updated_at timestamptz NOT NULL, PRIMARY KEY(subscriber_id,issue_id)
+);
+CREATE TABLE IF NOT EXISTS downloads (issue_id bigint REFERENCES issues, created_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS batches (
+ issue_id bigint PRIMARY KEY REFERENCES issues, paused bool NOT NULL DEFAULT false, created_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+ id bigserial PRIMARY KEY, subscriber_id bigint REFERENCES subscribers, issue_id bigint NOT NULL REFERENCES issues,
+ kind text NOT NULL CHECK(kind IN ('first','regular','manual','test')), channel text NOT NULL DEFAULT 'email',
+ status text NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','submitted','received','delayed','failed','unknown','skipped','bounced','complaint')),
+ reason text NOT NULL DEFAULT '', attempts integer NOT NULL DEFAULT 0, retry_at timestamptz, created_at timestamptz NOT NULL,
+ submitted_at timestamptz, received_at timestamptz, message_id text UNIQUE, CHECK((kind='test')=(subscriber_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS once_per_issue ON deliveries(subscriber_id,issue_id,channel) WHERE kind IN ('regular','first');
+CREATE INDEX IF NOT EXISTS runnable ON deliveries(status,retry_at);
+CREATE TABLE IF NOT EXISTS events (
+ id bigserial PRIMARY KEY, created_at timestamptz NOT NULL, action text NOT NULL, reason text NOT NULL DEFAULT '',
+ subscriber_id bigint REFERENCES subscribers, issue_id bigint REFERENCES issues, delivery_id bigint REFERENCES deliveries, receipt text UNIQUE
+);
+CREATE TABLE IF NOT EXISTS rate_limits (key text NOT NULL, created_at timestamptz NOT NULL);
+CREATE INDEX IF NOT EXISTS limits_by_key ON rate_limits(key,created_at);
+
+-- New fields are null for SMTP. Keep provider identifiers out of public responses.
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS resend_ref text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS resend_id text;
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS broadcast_id text;
+CREATE UNIQUE INDEX IF NOT EXISTS resend_ref_idx ON deliveries(resend_ref) WHERE resend_ref IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS resend_id_idx ON deliveries(resend_id) WHERE resend_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS broadcast_recipient ON deliveries(broadcast_id,subscriber_id) WHERE broadcast_id IS NOT NULL;
+ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS resend_contact text;
+CREATE UNIQUE INDEX IF NOT EXISTS resend_contact_idx ON subscribers(resend_contact) WHERE resend_contact IS NOT NULL;
