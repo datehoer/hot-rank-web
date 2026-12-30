@@ -4,7 +4,7 @@
 
 ## 试验范围与开关
 
-先在隔离数据库按同版本 `hotToday/etl/window_index.sql` 和 `window_index.py` 准备已激活的部分索引。API 账号需要读取 `public.hot_topic` 的原有权限、`rank_store` 的 USAGE 和 `rank_store.window_index` 的 SELECT。要求 pgvector ≥ 0.8.0 安装在 public。保持 [全量半精度检索](rank-reads.md) 的 `HOTRANK_SEARCH_HALF=0`，避免改变用户看到的结果。
+先在隔离数据库按同版本 `hotToday/etl/window_index.sql` 和 `window_index.py` 准备已激活的部分索引。API 账号需要对 `public.hot_topic` 和 `public.hot_topic_embedding` 的 SELECT 权限、`rank_store` 的 USAGE 和 `rank_store.window_index` 的 SELECT。要求 pgvector ≥ 0.8.0 安装在 public。保持 [全量半精度检索](rank-reads.md) 的 `HOTRANK_SEARCH_HALF=0`，避免改变用户看到的结果。
 
 | API 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
@@ -21,7 +21,7 @@
 抽样时，精确 SQL 同时返回实际计算的起始秒和表 OID。这两项内部字段不进入响应或缓存。后台参数直接使用同一个起始秒，跨午夜也不重新取当前时间。注册表的截止秒只用于核验覆盖范围，不会拼入查询。
 
 1. 对照任务检查是否恰有一条活跃记录，校验表和索引的 schema、名称、OID、字段类型、索引状态、半精度表达式、余弦算子类和部分索引的完整谓词。索引截止秒必须小于或等于精确查询起始秒。
-2. 用本次参数生成自定义计划，通过 `EXPLAIN` 核对规划器是否选择了指定的 `public.hot_topic` 窗口索引。保留来源和非空链接过滤，按半精度距离取 48 条，再按完整向量相似度严格大于 0.3 过滤和重排。平分时沿用原来的热度排序选项。
+2. 用本次参数生成自定义计划，通过 `EXPLAIN` 核对规划器是否选择了指定的 `public.hot_topic_embedding` 窗口索引。索引按 `window_ts` 过滤，实际时间范围仍由话题表的 `last_seen` 决定。保留来源和非空链接过滤，按半精度距离取 48 条，再按完整向量相似度严格大于 0.3 过滤和重排。平分时沿用原来的热度排序选项。
 3. 再次读取注册表和系统目录。若活跃行版本、索引或有效性变化，丢弃本次质量统计。前后台使用不同事务，期间新增或更新的话题仍可能造成结果差异。
 
 ## 读日志

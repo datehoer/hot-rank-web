@@ -16,7 +16,7 @@ VECTOR = [0.987654321] + [0.0] * 1535
 CUTOFF = 1700000000
 NAME = f"idx_hot_topic_window_{CUTOFF}"
 ACTIVE = [{"valid": True, "index_name": NAME, "cutoff": CUTOFF, "index_oid": 100}]
-SCAN = {"Node Type": "Index Scan", "Schema": "public", "Relation Name": "hot_topic",
+SCAN = {"Node Type": "Index Scan", "Schema": "public", "Relation Name": "hot_topic_embedding",
         "Index Name": NAME}
 PLAN = json.dumps([{"Plan": {"Plans": [SCAN]}}])
 IDS = tuple(range(123456780, 123456788))
@@ -111,8 +111,9 @@ class WindowShadowTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(shadow._TASKS)
         sql, *args = self.conn.fetch.await_args_list[1].args
         self.assertEqual(tuple(args), ARGS)
-        self.assertIn("FROM public.hot_topic", sql)
-        self.assertIn("last_seen >= $3::bigint", sql)
+        self.assertIn("FROM public.hot_topic_embedding", sql)
+        self.assertIn("t.last_seen >= $3::bigint", sql)
+        self.assertIn("e.window_ts >= $3::bigint", sql)
         self.assertIn("LIMIT 48", sql)
         self.assertIn("1 - (embedding <=> $1::vector) > 0.3", sql)
         self.assertIn("ORDER BY similarity DESC, hot_value DESC NULLS LAST", sql)
@@ -237,11 +238,17 @@ class WindowPostgresTest(unittest.IsolatedAsyncioTestCase):
                 index_name text PRIMARY KEY, cutoff bigint, index_oid oid,
                 active boolean, created_at timestamptz DEFAULT clock_timestamp()
             );
-            INSERT INTO public.hot_topic (source, title, url, first_seen, last_seen, embedding)
+            INSERT INTO public.hot_topic (source, title, url, first_seen, last_seen, has_embedding)
             SELECT 'sample_source_' || i % 5, 'item' || i, 'url', 0,
                    EXTRACT(EPOCH FROM NOW() - INTERVAL '720 hours')::bigint + i - 2,
-                   (ARRAY[1, i::real / 200] || array_fill(0::real, ARRAY[1534]))::vector
+                   true
             FROM generate_series(1, 80) AS i;
+            INSERT INTO public.hot_topic_embedding (topic_id, embedding, window_ts)
+            SELECT t.id,
+                   (ARRAY[1, row_number() OVER (ORDER BY t.id)::real / 200] || array_fill(0::real, ARRAY[1534]))::vector,
+                   ((t.last_seen / 604800) + 1) * 604800
+            FROM public.hot_topic t
+            WHERE t.source LIKE 'sample_source_%';
         """)
 
     async def test_timeout_releases_a_real_pool_slot(self):
@@ -269,9 +276,9 @@ class WindowPostgresTest(unittest.IsolatedAsyncioTestCase):
         oid = records[0]["topic_oid"]
         name = f"idx_hot_topic_window_{start}"
         await self.conn.execute(f"""
-            CREATE INDEX {name} ON public.hot_topic USING hnsw
+            CREATE INDEX {name} ON public.hot_topic_embedding USING hnsw
                 ((embedding::halfvec(1536)) halfvec_cosine_ops)
-                WHERE embedding IS NOT NULL AND last_seen >= {start};
+                WHERE window_ts >= {start};
             INSERT INTO rank_store.window_index(index_name, cutoff, index_oid, active)
                 VALUES ('{name}', {start}, 'public.{name}'::regclass, true);
         """)
@@ -286,9 +293,9 @@ class WindowPostgresTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await shadow._measure(self.conn, args, True, oid + 1, ids, {}), "invalid_index")
         await self.conn.execute(f"""
             DROP INDEX public.{name};
-            CREATE INDEX {name} ON public.hot_topic USING hnsw
+            CREATE INDEX {name} ON public.hot_topic_embedding USING hnsw
                 ((embedding::halfvec(1536)) halfvec_cosine_ops)
-                WHERE embedding IS NOT NULL AND last_seen >= {start + 1};
+                WHERE window_ts >= {start + 1};
         """)
         self.assertEqual(await shadow._measure(self.conn, args, True, oid, ids, {}), "invalid_index")
         await self.conn.execute(

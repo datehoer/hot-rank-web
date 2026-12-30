@@ -30,11 +30,12 @@ Compose 通过 `hotrank-api.environment` 传入开关。改变容器环境变量
 
 [近期话题索引的离线实验](window-experiment.md)单独比较全量、30 天、37 天和 45 天窗口。该工具只在独立数据库运行，下面的生产开关仍拒绝部分索引。
 
-- 服务端需要 PostgreSQL 的 `vector` 扩展 ≥ 0.8.0 和 `public.hot_topic.embedding vector(1536)`。Python 包版本与数据库扩展版本分别管理。确认有临时磁盘和内存余量后，用独立的 psql 会话运行 `embedding_half_hnsw.sql`，保留原向量和既有全精度索引。
+- 服务端需要 PostgreSQL 的 `vector` 扩展 ≥ 0.8.0 和独立表 `public.hot_topic_embedding(topic_id, embedding, window_ts)`。其中 `embedding` 为 `vector(1536)`，`topic_id` 对应 `hot_topic.id`。先完成采集端迁移、向量回填和读取授权。只含 `hot_topic.embedding` 的旧库不能使用此分支，关闭半精度开关后精确查询仍依赖独立表。
+- 全量半精度索引须建在 `public.hot_topic_embedding` 上。先确认采集端的建索引脚本也已更新，旧版脚本仍指向原表。
 - 当前试点只尝试至少 72 小时、超过 4 个不同来源、返回条数在 1 到 48 之间的请求。其余请求直接精确计算。数据库还必须确认索引可用，并在本次过滤条件下自行选择 `idx_hot_topic_embedding_half_hnsw`。计划检查使用 `EXPLAIN`，不执行查询。
 - 事务内设置 `ef_search=800`、`iterative_scan=strict_order` 和 `plan_cache_mode=force_custom_plan`。先按来源、时间、有效链接过滤，以半精度余弦距离升序取 48 条，再按完整向量计算相似度，保留严格大于 0.3 的结果。主排序仍为相似度降序，`need_hot` 启用时再按原始 `hot_value` 降序且空值排末尾。
 - 扩展或索引不合要求、规划器没选该索引、候选不足 48 条、精排达标数不足或可选步骤异常时，退出该事务后执行原精确查询。近邻搜索即使返回条数足够，也可能漏掉精确查询中的个别话题。
-- 上线前按 24 小时、72 小时和 30 天，分别抽查不同来源数量、两种热度排序、前 8 条重合率、返回不足率、P95、写入耗时和磁盘占用。界限需要按实际数据复核。回退只需关闭向量开关。查询向量缓存仍为 1 小时，允许近似搜索的结果键加 `:half-v1`，仍缓存 180 秒。回退后会立即改读原结果键。
+- 上线前按 24 小时、72 小时和 30 天，分别抽查不同来源数量、两种热度排序、前 8 条重合率、返回不足率、P95、写入耗时和磁盘占用。界限需要按实际数据复核。回退到精确查询只需关闭半精度开关。查询向量缓存仍为 1 小时，允许近似搜索的结果键加 `:half-v1`，仍缓存 180 秒。回退后会立即改读原结果键。
 
 ## 回归测试
 
@@ -45,7 +46,7 @@ export NEWAPI_KEY=mock UMAMI_ANALYTICS_ENABLED=false
 python -m unittest discover -s tests
 ```
 
-真实数据库用例默认跳过。另准备一个**一次性的本地 PostgreSQL 实例**，仅提供 Unix socket，使用专用账号 `lab` 和空库 `webtest`。先在此空库中按顺序执行同版本的 `schema.sql`、`current_board.sql`、`embedding_half_hnsw.sql`。以下变量只用于这两项用例。
+真实数据库用例默认跳过。另准备一个**一次性的本地 PostgreSQL 实例**，仅提供 Unix socket，使用专用账号 `lab` 和空库 `webtest`。先在此空库中按顺序执行同版本的 `schema.sql`、`current_board.sql`，再在 `public.hot_topic_embedding` 上创建 `idx_hot_topic_embedding_half_hnsw` 半精度余弦索引。以下变量只用于数据库测试。
 
 ```sh
 export HOTRANK_TEST_PG_SOCKET=/path/to/lab/socket
