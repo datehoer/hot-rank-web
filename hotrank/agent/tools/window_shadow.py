@@ -23,18 +23,18 @@ _ACTIVE = """
            (w.index_name = 'idx_hot_topic_window_' || w.cutoff::text
             AND w.cutoff > 0
             AND c.relname = w.index_name AND c.relnamespace = 'public'::regnamespace
-            AND c.relkind = 'i' AND i.indrelid = 'public.hot_topic'::regclass
+            AND c.relkind = 'i' AND i.indrelid = 'public.hot_topic_embedding'::regclass
             AND i.indrelid = $1::oid AND i.indisvalid AND i.indisready AND i.indislive
             AND i.indnatts = 1 AND i.indkey[0] = 0
             AND am.amname = 'hnsw' AND op.opcname = 'halfvec_cosine_ops'
             AND op.opcnamespace = 'public'::regnamespace
             AND a.atttypid = 'public.vector'::regtype AND a.atttypmod = 1536
             AND EXISTS (SELECT FROM pg_attribute
-                        WHERE attrelid = i.indrelid AND attname = 'last_seen'
+                        WHERE attrelid = i.indrelid AND attname = 'window_ts'
                           AND atttypid = 'bigint'::regtype)
             AND pg_get_expr(i.indexprs, i.indrelid) = '(embedding)::halfvec(1536)'
             AND pg_get_expr(i.indpred, i.indrelid) =
-                format('((embedding IS NOT NULL) AND (last_seen >= %s))',
+                format('(window_ts >= %s)',
                        CASE WHEN w.cutoff < 2147483648 THEN w.cutoff::text
                             ELSE format('%L::bigint', w.cutoff) END)
             AND EXISTS (SELECT FROM pg_extension
@@ -69,7 +69,7 @@ def sample_limit(hours, platform, allowed_sources, top_k, use_half):
 
 def _uses_window(plan, name):
     if (plan.get("Node Type") == "Index Scan" and plan.get("Index Name") == name
-            and plan.get("Schema") == "public" and plan.get("Relation Name") == "hot_topic"):
+            and plan.get("Schema") == "public" and plan.get("Relation Name") == "hot_topic_embedding"):
         return True
     return any(_uses_window(child, name) for child in plan.get("Plans", []))
 

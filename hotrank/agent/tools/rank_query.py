@@ -13,42 +13,46 @@ _HNSW_SETTINGS = (
 )
 _START = "EXTRACT(EPOCH FROM NOW() - ($3 * INTERVAL '1 hour'))::bigint"
 _SCOPE = """
-    NULLIF(BTRIM(url), '') IS NOT NULL
-    AND source = ANY($4)
-    AND last_seen >= {start}
+    NULLIF(BTRIM(t.url), '') IS NOT NULL
+    AND t.source = ANY($4)
+    AND t.last_seen >= {start}
 """
-_SIMILARITY = "1 - (embedding <=> $1::vector)"
-_COLUMNS = f"id, source, title, url, hot_value, {_SIMILARITY} AS similarity"
+_SIMILARITY = "1 - (e.embedding <=> $1::vector)"
+_COLUMNS = f"t.id, t.source, t.title, t.url, t.hot_value, {_SIMILARITY} AS similarity"
 
 
 def _exact_sql(extra=""):
     return f"""
     SELECT {_COLUMNS}{extra}
-    FROM hot_topic
+    FROM public.hot_topic t
+    JOIN public.hot_topic_embedding e ON e.topic_id = t.id
     WHERE {_SCOPE.format(start=_START)} AND {_SIMILARITY} > 0.3
 """
 
 
-def _rerank_sql(table, start):
+def _rerank_sql(emb_table, start, window_bound=False):
+    window_filter = f" AND e.window_ts >= {start}" if window_bound else ""
     return f"""
     WITH nearest AS MATERIALIZED (
-        SELECT id, source, title, url, hot_value, embedding
-        FROM {table}
-        WHERE {_SCOPE.format(start=start)} AND embedding IS NOT NULL
-        ORDER BY embedding::halfvec(1536) <=> ($1::vector)::halfvec(1536)
+        SELECT t.id, t.source, t.title, t.url, t.hot_value, e.embedding
+        FROM {emb_table} e
+        JOIN public.hot_topic t ON t.id = e.topic_id
+        WHERE {_SCOPE.format(start=start)}{window_filter}
+        ORDER BY e.embedding::halfvec(1536) <=> ($1::vector)::halfvec(1536)
         LIMIT {_CANDIDATES}
     )
-    SELECT {_COLUMNS}, (SELECT COUNT(*) FROM nearest) AS candidate_count
+    SELECT id, source, title, url, hot_value, 1 - (embedding <=> $1::vector) AS similarity,
+           (SELECT COUNT(*) FROM nearest) AS candidate_count
     FROM nearest
-    WHERE {_SIMILARITY} > 0.3
+    WHERE 1 - (embedding <=> $1::vector) > 0.3
 """
 
 
 _EXACT = _exact_sql()
 # Freeze the DB's rounded second for sampled comparisons, even across UTC midnight.
-_SAMPLED_EXACT = _exact_sql(f", {_START} AS window_start, tableoid AS topic_oid")
-_HALF = _rerank_sql("hot_topic", _START)
-_WINDOW = _rerank_sql("public.hot_topic", "$3::bigint")
+_SAMPLED_EXACT = _exact_sql(f", {_START} AS window_start, e.tableoid AS topic_oid")
+_HALF = _rerank_sql("public.hot_topic_embedding", _START)
+_WINDOW = _rerank_sql("public.hot_topic_embedding", "$3::bigint", window_bound=True)
 _SUPPORTED = """
     SELECT EXISTS (
         SELECT FROM pg_index i
@@ -56,7 +60,7 @@ _SUPPORTED = """
         JOIN pg_am am ON am.oid = c.relam
         JOIN pg_opclass op ON op.oid = i.indclass[0]
         WHERE i.indexrelid = to_regclass($1)
-          AND i.indrelid = to_regclass('hot_topic')
+          AND i.indrelid = to_regclass('public.hot_topic_embedding')
           AND i.indisvalid AND i.indisready AND i.indpred IS NULL
           AND am.amname = 'hnsw' AND op.opcname = 'halfvec_cosine_ops'
           AND (SELECT string_to_array(extversion, '.')::int[]

@@ -75,15 +75,19 @@ class RankPostgresTest(unittest.IsolatedAsyncioTestCase):
         await self.conn.execute("""
             SET LOCAL enable_sort = off;
             SET LOCAL jit = off;
-            INSERT INTO hot_topic (source, title, url, hot_value, first_seen, last_seen, embedding)
-            SELECT 'test' || i % 5, 'item' || i, 'https://example.org', i::text,
-                0, EXTRACT(EPOCH FROM NOW())::bigint,
-                (ARRAY[1, i::real / 200] || array_fill(0::real, ARRAY[1534]))::vector
-            FROM generate_series(1, 64) i;
-            INSERT INTO hot_topic (source, title, url, hot_value, first_seen, last_seen, embedding)
-            SELECT source, title, url, hot, 0, EXTRACT(EPOCH FROM NOW())::bigint - age,
-                (ARRAY[x, 1 - x] || array_fill(0::real, ARRAY[1534]))::vector
-            FROM (VALUES
+            WITH ins1 AS (
+                INSERT INTO hot_topic (source, title, url, hot_value, first_seen, last_seen, has_embedding)
+                SELECT 'test' || i % 5, 'item' || i, 'https://example.org', i::text,
+                    0, EXTRACT(EPOCH FROM NOW())::bigint, true
+                FROM generate_series(1, 64) i
+                RETURNING id, title, last_seen
+            )
+            INSERT INTO hot_topic_embedding (topic_id, embedding, window_ts)
+            SELECT id,
+                (ARRAY[1, substring(title FROM 5)::real / 200] || array_fill(0::real, ARRAY[1534]))::vector,
+                ((last_seen / 604800) + 1) * 604800
+            FROM ins1;
+            WITH src(source, title, url, hot, age, x) AS (VALUES
                 ('test1', 'tie-low', 'url', '3', 0, 1),
                 ('test2', 'tie-high', 'url', '9', 0, 1),
                 ('test3', 'tie-null', 'url', NULL, 0, 1),
@@ -92,7 +96,17 @@ class RankPostgresTest(unittest.IsolatedAsyncioTestCase):
                 ('test3', 'too-old', 'url', '9', 2592001, 1),
                 ('test4', 'orthogonal', 'url', '9', 0, 0),
                 ('hidden', 'unauthorized', 'url', '9', 0, 1)
-            ) AS topics(source, title, url, hot, age, x);
+            ), ins2 AS (
+                INSERT INTO hot_topic (source, title, url, hot_value, first_seen, last_seen, has_embedding)
+                SELECT source, title, url, hot, 0, EXTRACT(EPOCH FROM NOW())::bigint - age, true
+                FROM src
+                RETURNING id, source, title, last_seen
+            )
+            INSERT INTO hot_topic_embedding (topic_id, embedding, window_ts)
+            SELECT ins2.id,
+                (ARRAY[src.x, 1 - src.x] || array_fill(0::real, ARRAY[1534]))::vector,
+                ((ins2.last_seen / 604800) + 1) * 604800
+            FROM ins2 JOIN src ON src.source = ins2.source AND src.title = ins2.title;
         """)
         args = (self.conn, [1.0] + [0.0] * 1535, 8, 720, [f"test{i}" for i in range(5)], True)
         exact = await rank_query.fetch_rankings(*args, use_half=False)
