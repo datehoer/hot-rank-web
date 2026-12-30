@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from time import perf_counter
 
 import json_repair
@@ -10,7 +11,7 @@ from hotrank.agent.tools import window_shadow
 from hotrank.agent.tools.rank_query import fetch_rankings, use_half_search
 from hotrank.agent.source_config import get_allowed_query_sources
 from hotrank.schemas import AgentMessage
-from hotrank.model_client import collect_model_text, embedding_with_model
+from hotrank.model_client import ModelHTTPError, collect_model_text, embedding_with_model
 from hotrank.schemas import ToolResult, ToolError, ToolMeta
 
 
@@ -20,6 +21,15 @@ class SearchPlan(BaseModel):
     search_query: str = Field(min_length=1, max_length=500)
     hours: int = Field(ge=1, le=24 * 30)
     need_hot: bool
+
+
+def asks_about_todays_trends(question: str) -> bool:
+    """A current cross-platform question already specifies the search window."""
+    return bool(
+        len(question) <= 500
+        and re.search(r"今天|今日|\btoday\b", question, re.I)
+        and re.search(r"平台|热榜|热搜|话题|\b(?:platforms?|trending)\b", question, re.I)
+    )
 
 
 def build_rank_result_cache_key(
@@ -73,6 +83,10 @@ async def get_rank_data(pg_pool, message: AgentMessage):
                 cached=False
             )
         )
+    if asks_about_todays_trends(original_content):
+        return await search_rank_data(
+            pg_pool, original_content, 24, platform, True, allowed_sources=allowed_sources,
+        )
     prompt = f"""
             你是热点数据库的检索参数规划器，不是百科问答助手。
 
@@ -107,10 +121,10 @@ async def get_rank_data(pg_pool, message: AgentMessage):
         "system": "You are a search planner. Always return a valid JSON object.",
         "user": prompt
     }
-    model_content = await collect_model_text(messages, response_format)
     try:
+        model_content = await collect_model_text(messages, response_format)
         plan = SearchPlan.model_validate(json_repair.loads(model_content))
-    except (ValidationError, ValueError, TypeError):
+    except (ModelHTTPError, ValidationError, ValueError, TypeError):
         plan = SearchPlan(
             search_query=original_content,
             hours=72,
