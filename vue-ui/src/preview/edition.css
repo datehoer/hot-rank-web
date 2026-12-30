@@ -295,6 +295,10 @@
 .issue-buttons button {
   min-height: 44px;
 }
+.issue-buttons .open-subscription {
+  font-weight: 600;
+  color: var(--ink);
+}
 .issue-buttons .try span {
   margin-left: 5px;
 }
@@ -323,6 +327,21 @@
   }
   .issue-buttons .try {
     min-width: 36px;
+  }
+}
+@media (max-width: 420px) {
+  .issue-strip:has(.open-subscription) .teaser {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1px;
+    padding: 5px 0;
+  }
+  .issue-strip:has(.open-subscription) .teaser span {
+    font-size: 12px;
+  }
+  .issue-strip:has(.open-subscription) .teaser strong {
+    width: 100%;
   }
 }
 .platforms-grid {

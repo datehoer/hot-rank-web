@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { accountRequest } from './readerAccount'
 import { pressRequest } from './newsletter'
 import { useReaderText } from './readerText'
 
@@ -45,11 +46,13 @@ export function restoreCheckout() {
   const match = /^#live\/checkout\/(success|cancel)$/.exec(location.hash)
   if (!match) return
   let path = '#live/manage'
+  let account = ''
   try {
     const saved = sessionStorage.getItem(storageKey)
     sessionStorage.removeItem(storageKey)
     if (saved) {
-      const { token, expires } = JSON.parse(saved)
+      const { token, expires, owner } = JSON.parse(saved)
+      if (expires > Date.now() && typeof owner === 'string') account = owner
       if (expires > Date.now() && typeof token === 'string' && /^[\w-]{43}$/.test(token))
         path += '/' + token + '/' + match[1]
     }
@@ -57,16 +60,27 @@ export function restoreCheckout() {
     // Use email recovery if this browser has disabled tab storage.
   }
   history.replaceState(history.state, '', path)
+  return { outcome: match[1], owner: account }
 }
 
-export async function openCheckout(token: string, plan: Plan, stillHere: () => boolean) {
-  const { url } = await pressRequest<{ url: string }>('billing/checkout', { token, plan })
+export async function openCheckout(
+  token: string,
+  plan: Plan,
+  stillHere: () => boolean,
+  owner?: string,
+) {
+  const { url } = owner
+    ? await accountRequest<{ url: string }>('billing/checkout', { plan }, owner)
+    : await pressRequest<{ url: string }>('billing/checkout', { token, plan })
   const checkout = new URL(url)
   if (checkout.origin !== 'https://checkout.stripe.com' || checkout.username || checkout.password)
     throw new Error('Unexpected checkout address')
   if (!stillHere()) return
   try {
-    sessionStorage.setItem(storageKey, JSON.stringify({ token, expires: Date.now() + 3600000 }))
+    sessionStorage.setItem(
+      storageKey,
+      JSON.stringify({ ...(owner ? { owner } : { token }), expires: Date.now() + 3600000 }),
+    )
   } catch {
     // The return page still offers email recovery.
   }

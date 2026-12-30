@@ -72,19 +72,19 @@ def no_member_controls(page):
 def apply(page, base, inbox, plan, letter=1):
     page.goto(base + "/#live/subscribe")
     action(page, "choose-" + plan).wait_for()
-    expect(page.locator("#reader-email")).to_have_count(0)
+    expect(page.locator("#login-email")).to_have_count(0)
     no_member_controls(page)
     if plan == "year":
         expect(page.locator(".membership")).to_contain_text("$2.99")
         expect(page.locator(".membership")).to_contain_text("$29.99")
         check(page, "plans")
     action(page, "choose-" + plan).click()
-    page.locator("#reader-email").fill(EMAIL)
+    expect(page.locator("#login-email")).to_be_visible()
     no_member_controls(page)
-    with page.expect_request(base + "/api/press/subscribe") as request:
-        action(page, "subscribe").click()
-    assert request.value.post_data_json["plan"] == plan
-    action(page, "resend").wait_for()
+    # Exercise links issued by the previous version. The new login never sends one.
+    assert page.request.post(
+        base + "/api/press/subscribe", data={"email": EMAIL, "plan": plan}
+    ).ok
     wait_for_mail(inbox, letter)
     purpose = "confirm" if letter == 1 else "manage"
     # Follow the actual link in a fresh tab, without relying on the signup tab's state.
@@ -150,8 +150,10 @@ def test_management_checkout_and_recovery(store, inbox, width):
         action(page, "unsubscribe").click()
         action(page, "confirm-unsubscribe").click()
         action(page, "billing-recover").click()
-        page.locator("#reader-email").fill(EMAIL)
-        action(page, "request-management").click()
+        expect(page.locator("#login-email")).to_be_visible()
+        assert page.request.post(
+            base + "/api/press/request-management", data={"email": EMAIL}
+        ).ok
         wait_for_mail(inbox, 3)
         page.goto(base + "/#live/manage/" + token(inbox, "manage"))
         action(page, "billing-resume").wait_for()
@@ -168,7 +170,6 @@ def test_management_checkout_and_recovery(store, inbox, width):
 
 def test_free_sample_then_existing_reader_checkout(store, inbox):
     with checkout_site(store, 390) as (signup, fake, base):
-        signup.clock.install()
         page = apply(signup, base, inbox, "sample")
         action(page, "confirm").click()
         action(page, "read-sample").wait_for()
@@ -178,8 +179,7 @@ def test_free_sample_then_existing_reader_checkout(store, inbox):
         assert "013" in letter["Subject"]
         assert not list(letter.iter_attachments())
 
-        signup.clock.fast_forward(61000)
-        action(signup, "back-to-plans").click()
+        action(signup, "dialog-close").click()
         page = apply(signup, base, inbox, "month", letter=3)
         assert not fake.checkouts
         expect(page.locator("[data-sample-claimed]")).to_be_visible()
@@ -205,7 +205,7 @@ def test_unpaid_return_never_unlocks_preferences(store, inbox):
         # A return in a different tab needs its own email verification.
         other = page.context.new_page()
         other.goto(fake.form["success_url"])
-        action(other, "request-management").wait_for()
+        other.locator("#login-email").wait_for()
         no_member_controls(other)
         other.close()
 
@@ -221,8 +221,10 @@ def test_change_plan_while_original_checkout_pending(store, inbox):
         other = page.context.new_page()
         other.goto(base + "/#live/subscribe")
         action(other, "choose-year").click()
-        other.locator("#reader-email").fill(EMAIL)
-        action(other, "subscribe").click()
+        expect(other.locator("#login-email")).to_be_visible()
+        assert other.request.post(
+            base + "/api/press/subscribe", data={"email": EMAIL, "plan": "year"}
+        ).ok
         wait_for_mail(inbox, 2)
         other.goto(base + "/#live/manage/" + token(inbox, "manage"))
         action(other, "billing-switch").wait_for()

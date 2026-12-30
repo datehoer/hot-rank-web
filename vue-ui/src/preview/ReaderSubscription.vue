@@ -15,6 +15,7 @@ import {
 import { openCheckout, paidPlan, useOffers, type Offer } from './checkout'
 import SubscriptionForm from './SubscriptionForm.vue'
 import ReaderPreferences from './ReaderPreferences.vue'
+import { accountRequest, enroll, updateAccount, type Account } from './readerAccount'
 import ReaderBilling from './ReaderBilling.vue'
 import TestCard from './TestCard.vue'
 
@@ -23,7 +24,7 @@ interface Reader extends Preferences {
   sample_claimed?: boolean
   sample_queued?: boolean
   email: string
-  status: 'active' | 'paused' | 'unsubscribed'
+  status: 'pending' | 'active' | 'paused' | 'unsubscribed'
   paused_until: string | null
   confirmed_at: string
   last_issue: string | null
@@ -44,11 +45,19 @@ interface Inspection extends Preferences {
 }
 const props = defineProps<{
   page: SubscriptionPage
+  session?: Account
+  plan?: Offer
   token: string
   selection: string
   latest: Resource<Issue>
 }>()
-const emit = defineEmits<{ close: []; navigate: [path: string]; retry: []; manage: [] }>()
+const emit = defineEmits<{
+  close: []
+  navigate: [path: string]
+  retry: []
+  manage: []
+  scrollTop: []
+}>()
 const { text, en } = useReaderText()
 const { date } = useIssueText()
 const { description } = usePreferenceText()
@@ -59,7 +68,9 @@ const info = ref<Inspection>()
 const reader = ref<Reader>()
 const confirmed = ref('')
 const entitled = ref(false)
-const showSettings = computed(() => !pilot || entitled.value)
+const showSettings = computed(
+  () => !pilot || (entitled.value && (!props.session || reader.value?.status !== 'unsubscribed')),
+)
 const { name, load, prices, unavailable } = useOffers()
 const sampleQueued = ref<boolean>()
 const paid = computed(() => paidPlan(info.value?.plan))
@@ -72,7 +83,7 @@ const comment = ref('')
 const rating = ref<number>()
 const saved = ref(false)
 const initial = computed(
-  () => props.page === 'subscribe' || (props.page === 'manage' && !props.token),
+  () => props.page === 'subscribe' || (props.page === 'manage' && !props.token && !props.session),
 )
 const heading = computed(
   () =>
@@ -122,10 +133,35 @@ async function control(action: typeof current.value) {
         : action === 'pause' && duration.value !== 'manual'
           ? { days: Number(duration.value) }
           : {}
-  const data = await pressRequest<Reader>('manage', { token: props.token, action, ...fields })
+  const account = props.session
+  if (account && (action === 'free_sample' || action === 'sample' || action === 'preferences')) {
+    await enroll(
+      account,
+      action === 'free_sample' ? 'sample' : (account.membership?.plan ?? 'sample'),
+      en.value,
+    )
+  }
+  const data = account
+    ? await accountRequest<Reader>('manage', { action, ...fields }, account.account_id)
+    : await pressRequest<Reader>('manage', { token: props.token, action, ...fields })
+  if (account)
+    updateAccount(account.account_id, {
+      mail_status: data.status,
+      sample_claimed: !!data.sample_claimed,
+    })
   reader.value = { ...data, plan: data.plan ?? reader.value?.plan }
   prefs.value = { slot: data.slot, format: data.format, weekdays: data.weekdays }
-  unsubscribed.value = data.status === 'unsubscribed' && !data.billing_only
+  unsubscribed.value = !account && data.status === 'unsubscribed' && !data.billing_only
+  if (account && action === 'unsubscribe') removing.value = false
+}
+
+function reactivate() {
+  const account = props.session
+  if (!account) return
+  void run(async () => {
+    await enroll(account, account.membership?.plan ?? 'sample', en.value)
+    await control('view')
+  })
 }
 
 function inspect() {
@@ -216,7 +252,7 @@ function change(action: typeof current.value) {
     :lang="en ? 'en' : 'zh-CN'"
     @keydown.esc.stop="emit('close')"
   >
-    <header class="row spread">
+    <header v-if="!session" class="row spread">
       <h2 class="title">
         <button :aria-label="text('返回上一页', 'Go back')" @click="emit('close')">
           <img width="21" height="21" src="./press/imgArrowLeft.svg" alt="" />
@@ -264,7 +300,7 @@ function change(action: typeof current.value) {
         data-action="billing-recover"
         @click="emit('navigate', '/manage')"
       >
-        {{ text('获取链接管理 Pro 测试会员', 'Get a link to manage your Pro test membership') }}
+        {{ text('登录管理 Pro 测试会员', 'Sign in to manage your Pro test membership') }}
       </button>
     </section>
     <section v-else-if="confirmed && pilot" class="account" role="status">
@@ -332,7 +368,11 @@ function change(action: typeof current.value) {
       </p>
       <div class="row">
         <button class="primary" @click="emit('navigate', '/manage')">
-          {{ text('获取管理链接', 'Request a management link') }}
+          {{
+            pilot
+              ? text('登录管理订阅', 'Sign in to manage your subscription')
+              : text('获取管理链接', 'Request a management link')
+          }}
         </button>
         <button class="accent" @click="emit('navigate', '/subscribe')">
           {{ text('重新订阅', 'Subscribe again') }}
@@ -348,7 +388,10 @@ function change(action: typeof current.value) {
         <button @click="inspect">{{ text('重试', 'Retry') }}</button>
       </template>
     </section>
-    <section v-else-if="reader?.billing_only && reader.billing_enabled === true" class="account">
+    <section
+      v-else-if="!session && reader?.billing_only && reader.billing_enabled === true"
+      class="account"
+    >
       <h1 class="title">{{ reader.email }}</h1>
       <p>{{ text('已退订早晚刊邮件', 'You’re unsubscribed from HotDay emails') }}</p>
       <button class="accent" data-action="resubscribe" @click="emit('navigate', '/subscribe')">
@@ -410,12 +453,16 @@ function change(action: typeof current.value) {
           </p>
         </template>
         <template v-else>
-          <p class="caption identity">{{ reader.email }}</p>
+          <p v-if="!session" class="caption identity">{{ reader.email }}</p>
           <ReaderBilling
             v-if="reader.billing_enabled"
             :key="token"
             :token="token"
-            :plan="reader.plan"
+            :plan="plan ?? reader.plan"
+            :session="session"
+            @preview="emit('navigate', '/read')"
+            @reactivate="reactivate"
+            @scroll-top="emit('scrollTop')"
             :claimed="reader.sample_claimed"
             :returning="selection"
             :sending="busy"
@@ -431,10 +478,16 @@ function change(action: typeof current.value) {
               )
             }}
           </p>
+          <p v-if="session && reader.status === 'unsubscribed' && !entitled" role="status">
+            {{ text('已停止收刊。', 'Email delivery is off.') }}
+          </p>
+          <p v-if="session && current === 'view' && error !== null" role="alert">
+            {{ feedbackError }}
+          </p>
           <p v-if="reader.suppressed" role="status">
             {{ text('此邮箱已停止投递。', 'Delivery is disabled for this address.') }}
           </p>
-          <p v-if="current === 'free_sample' && !busy" role="status">
+          <p v-if="current === 'free_sample' && !busy" class="sample-result" role="status">
             {{
               error !== null
                 ? feedbackError
@@ -481,7 +534,11 @@ function change(action: typeof current.value) {
                   :class="!pilot || reader.sample_claimed ? 'primary' : 'accent'"
                   data-action="preferences"
                 >
-                  {{ text('保存偏好', 'Save preferences') }}
+                  {{
+                    session?.mail_status === 'pending'
+                      ? text('开启收刊并保存偏好', 'Enable delivery and save preferences')
+                      : text('保存偏好', 'Save preferences')
+                  }}
                 </button>
               </div>
               <p v-if="pilot && !busy && current === 'preferences' && error === null" role="status">
@@ -556,7 +613,7 @@ function change(action: typeof current.value) {
             </fieldset>
           </form>
         </template>
-        <div class="cancel">
+        <div v-if="!session || ['active', 'paused'].includes(reader.status)" class="cancel">
           <button
             v-if="!removing"
             :disabled="busy"
@@ -572,7 +629,10 @@ function change(action: typeof current.value) {
           </button>
           <template v-else>
             <p>{{ text('确定停止接收全部早晚刊？', 'Stop receiving all editions?') }}</p>
-            <p v-if="reader.billing_enabled" class="caption">
+            <p
+              v-if="reader.billing_enabled && (!session || entitled || session.membership?.pending)"
+              class="caption"
+            >
               {{
                 text(
                   '退订邮件不会取消 Pro 测试会员的自动续订。',
@@ -732,6 +792,9 @@ function change(action: typeof current.value) {
 </template>
 
 <style>
+.membership .sample-result {
+  margin-top: 12px;
+}
 .membership > header {
   margin-bottom: 28px;
 }

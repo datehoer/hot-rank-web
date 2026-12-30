@@ -3,11 +3,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { pressRequest, statusCode, useIssueText, useReaderTask } from './newsletter'
 import { useReaderText } from './readerText'
 import { dollars, openCheckout, paidPlan, type Offer, type Plan, type Prices } from './checkout'
+import { accountRequest, updateAccount, type Account } from './readerAccount'
 import SubscriptionPlans from './SubscriptionPlans.vue'
 import TestCard from './TestCard.vue'
 
 const props = defineProps<{
   token: string
+  session?: Account
   billingOnly?: boolean
   plan?: Offer
   claimed?: boolean
@@ -15,7 +17,13 @@ const props = defineProps<{
   returning?: string
   sending?: boolean
 }>()
-const emit = defineEmits<{ entitled: [value: boolean]; sample: [] }>()
+const emit = defineEmits<{
+  entitled: [value: boolean]
+  sample: []
+  preview: []
+  scrollTop: []
+  reactivate: []
+}>()
 const { text } = useReaderText()
 const { date } = useIssueText()
 const { busy, error, run } = useReaderTask()
@@ -75,12 +83,16 @@ async function confirmRenewal(show: boolean) {
   target.value?.focus()
 }
 function request(path: string, fields: object = {}) {
+  if (props.session)
+    return accountRequest<Membership>('billing/' + path, fields, props.session.account_id)
   return pressRequest<Membership>('billing/' + path, { token: props.token, ...fields })
 }
 function storeStatus(next: Membership) {
   if (!mounted) return
-  receipt.value = !member.value && props.returning === 'success' && next.tier === 'pro'
+  receipt.value =
+    member.value?.tier !== 'pro' && props.returning === 'success' && next.tier === 'pro'
   member.value = next
+  if (props.session) updateAccount(props.session.account_id, { membership: next })
   emit('entitled', next.tier === 'pro')
   if (props.returning && location.hash === '#live/manage/' + props.token + '/' + props.returning)
     history.replaceState(history.state, '', '#live/manage/' + props.token)
@@ -96,8 +108,10 @@ function update(action: 'status' | 'checkout' | 'abandon' | 'renewal') {
     try {
       if (action === 'checkout') {
         const plan = selected.value
-        if (paidPlan(plan) && !props.billingOnly)
-          await openCheckout(props.token, plan, () => mounted)
+        if (paidPlan(plan) && !props.billingOnly) {
+          const account = props.session
+          if (mounted) await openCheckout(props.token, plan, () => mounted, account?.account_id)
+        }
         return
       }
       const fields =
@@ -118,7 +132,8 @@ function update(action: 'status' | 'checkout' | 'abandon' | 'renewal') {
 function choose(plan?: Offer) {
   choice.value = plan
   changing.value = !plan
-  window.scrollTo(0, 0)
+  if (props.session) emit('scrollTop')
+  else window.scrollTo(0, 0)
 }
 function restore(event: PageTransitionEvent) {
   if (event.persisted) update('status')
@@ -164,7 +179,9 @@ onBeforeUnmount(() => {
     </header>
     <p v-if="error !== null" class="accent" role="alert">
       <a v-if="error === 410" href="#live/manage">
-        {{ text('链接已过期，重新获取管理链接 →', 'Link expired. Get a new management link →') }}
+        {{
+          text('链接已过期，登录管理订阅 →', 'Link expired. Sign in to manage your subscription →')
+        }}
       </a>
       <template v-else>
         {{
@@ -232,6 +249,14 @@ onBeforeUnmount(() => {
               )
             }}
           </p>
+          <p v-if="session && !claimed && !billingOnly">
+            {{
+              text(
+                '付款后可在会员中心领取一期样刊。付款不会自动发刊。',
+                'Claim one sample in your account after checkout. Payment does not start delivery.',
+              )
+            }}
+          </p>
           <TestCard v-if="!billingOnly" :claimed="claimed" />
           <div class="row">
             <button
@@ -285,7 +310,19 @@ onBeforeUnmount(() => {
               :disabled="sending"
               @click="emit('sample')"
             >
-              {{ text('确认领取样刊', 'Get my sample') }}
+              {{
+                session?.mail_status === 'unsubscribed'
+                  ? text('恢复收刊并领取样刊', 'Restore delivery and claim sample')
+                  : text('确认领取样刊', 'Get my sample')
+              }}
+            </button>
+            <button
+              v-else-if="session"
+              class="primary"
+              data-action="read-sample"
+              @click="emit('preview')"
+            >
+              {{ text('阅读最新一期 →', 'Read latest →') }}
             </button>
             <a v-else class="primary" href="#live/read">{{
               text('阅读最新一期 →', 'Read latest →')
@@ -295,12 +332,17 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </template>
-        <SubscriptionPlans
-          v-else
-          :prices="member.prices"
-          :hide-sample="!allowSample"
-          @choose="choose"
-        />
+        <template v-else>
+          <p v-if="session" class="caption">
+            {{
+              text(
+                'Demo 每个邮箱共可领取一期样刊，不会每天发刊。',
+                'One sample per address across all plans. No daily delivery in this demo.',
+              )
+            }}
+          </p>
+          <SubscriptionPlans :prices="member.prices" :hide-sample="!allowSample" @choose="choose" />
+        </template>
       </template>
       <template v-else>
         <p role="status" class="row spread">
@@ -313,6 +355,36 @@ onBeforeUnmount(() => {
           <strong v-else>{{ labels[member.status] }}</strong>
           <span v-if="member.plan">{{ price(member.plan) }}</span>
         </p>
+        <template
+          v-if="
+            session &&
+            ['pending', 'unsubscribed'].includes(session.mail_status) &&
+            member.tier === 'pro'
+          "
+        >
+          <p>
+            {{
+              session.mail_status === 'pending'
+                ? text(
+                    '尚未开启收刊。可先设置偏好，确定后再领取样刊。',
+                    'Delivery is off. Choose your preferences and claim your sample when ready.',
+                  )
+                : text(
+                    '邮件已退订，会员仍有效。',
+                    'Email delivery is off. Your membership is active.',
+                  )
+            }}
+          </p>
+          <button
+            v-if="!session.suppressed && session.mail_status === 'unsubscribed'"
+            :disabled="sending"
+            class="accent"
+            data-action="reactivate"
+            @click="emit('reactivate')"
+          >
+            {{ text('重新启用收刊', 'Re-enable delivery') }}
+          </button>
+        </template>
         <template v-if="canRenew">
           <p v-if="member.period_end">
             {{

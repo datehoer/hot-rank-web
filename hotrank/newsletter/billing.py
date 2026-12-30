@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from pydantic import StrictBool
+from pydantic import BaseModel, ConfigDict, StrictBool
 from starlette.concurrency import run_in_threadpool
 from stripe import SignatureVerificationError, WebhookSignature
 
@@ -32,12 +32,24 @@ REQUEST_LIMITS = {
 }
 
 
-class Checkout(Link):
+class OrderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlanSelection(OrderRequest):
     plan: Literal["month", "year"]
 
 
-class Renewal(Link):
+class Checkout(PlanSelection, Link):
+    pass
+
+
+class RenewalSelection(OrderRequest):
     cancel_at_period_end: StrictBool
+
+
+class Renewal(RenewalSelection, Link):
+    pass
 
 
 def _view(row):
@@ -160,11 +172,11 @@ def _consume(cur, key, limit, window, detail="billing_limit"):
     cur.execute("INSERT INTO rate_limits(key,created_at) VALUES (%s,statement_timestamp())", (key,))
 
 
-def _reserve(store, data, action):
+def _reserve(store, data, action, lookup):
     # Commit quotas and the idempotency key before Stripe I/O. A provider
     # failure or stale UI conflict must not roll back the request counter.
     with store.tx() as cur:
-        sid = _lookup(cur, data.token, "manage", store.now(), billing=action != "checkout")["id"]
+        sid = lookup(cur)["id"]
         # Serialize quota decisions per reader, separate from positive mail locks.
         cur.execute("SELECT pg_advisory_xact_lock(-%s::bigint)", (sid,))
         bucket = action
@@ -187,10 +199,15 @@ def _reserve(store, data, action):
             _consume(cur, f"checkout:{sid}", 5, timedelta(hours=1), "checkout_limit")
 
 
-def _action(store, stripe, data, action):
-    _reserve(store, data, action)
+def _action(store, stripe, data, action, *, account=None):
+    def lookup(cur):
+        if account is not None:
+            return account(cur)
+        return _lookup(cur, data.token, "manage", store.now(), billing=action != "checkout")
+
+    _reserve(store, data, action, lookup)
     with store.tx() as cur:
-        reader = _lookup(cur, data.token, "manage", store.now(), billing=action != "checkout")
+        reader = lookup(cur)
         row = _get(cur, reader["id"])
         if not row:
             if action == "status":

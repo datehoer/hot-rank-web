@@ -7,6 +7,7 @@ import IssueCover from './IssueCover.vue'
 import './press-live.css'
 
 const props = defineProps<{
+  embedded?: boolean
   page: PublicationPage
   entry: string
   before: string
@@ -17,7 +18,7 @@ const { text, en } = useReaderText()
 const { stamp, count, label, date } = useIssueText()
 const root = ref<HTMLElement>()
 const archive = computed(() => props.page === 'archive')
-const detail = computed(() => props.page === 'issue')
+const detail = computed(() => props.page === 'issue' || (props.embedded && !archive.value))
 const filter = computed(() =>
   props.entry === 'morning' || props.entry === 'evening' ? props.entry : 'all',
 )
@@ -56,7 +57,7 @@ async function load() {
   }
 }
 onMounted(() => {
-  root.value?.focus({ preventScroll: true })
+  if (!props.embedded) root.value?.focus({ preventScroll: true })
   if (props.page !== 'read') void load()
 })
 watch(selected, async (next, previous) => {
@@ -86,11 +87,11 @@ const unavailable = computed(() => {
     ref="root"
     class="press-view press-live"
     tabindex="-1"
-    :data-page="page"
+    :data-page="detail ? 'issue' : page"
     :lang="en ? 'en' : 'zh-CN'"
     @keydown.esc.stop="emit('close')"
   >
-    <header class="row spread">
+    <header v-if="!embedded" class="row spread">
       <h2 class="title">
         <button :aria-label="text('返回上一页', 'Go back')" @click="emit('close')">
           <img width="21" height="21" src="./press/imgArrowLeft.svg" alt="" />
@@ -221,7 +222,7 @@ const unavailable = computed(() => {
             >{{ text('订阅方案', 'Subscribe') }} →</a
           >
           <a
-            v-else
+            v-else-if="!embedded"
             class="accent"
             :href="'/api/press/issues/' + issue.id + '/html'"
             target="_blank"
@@ -262,9 +263,13 @@ const unavailable = computed(() => {
           >{{ text('发布时间', 'Published') }} · {{ date(issue.published_at, true) }}
           {{ text('北京时间', 'UTC+8') }}</span
         >
-        <a class="accent" href="#live/subscribe" @click="follow($event, '/subscribe')">{{
-          text('查看订阅方案 →', 'View plans →')
-        }}</a>
+        <a
+          v-if="!embedded"
+          class="accent"
+          href="#live/subscribe"
+          @click="follow($event, '/subscribe')"
+          >{{ text('查看订阅方案 →', 'View plans →') }}</a
+        >
       </footer>
     </article>
   </main>

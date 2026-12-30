@@ -30,10 +30,11 @@ def create_app(store: Store, *, webhook_secret: str | None = None, stripe_test=N
         res.headers["X-Frame-Options"] = "SAMEORIGIN"
         return res
 
-    from . import admin, archive, readers
+    from . import account, admin, archive, readers
 
     app.include_router(archive.router, prefix="/api/press")
     app.include_router(readers.router, prefix="/api/press")
+    app.include_router(account.router(store, stripe_test), prefix="/api/press/auth")
     app.include_router(admin.router, prefix="/api/press")
     if stripe_test is not None:
         from . import billing

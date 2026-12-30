@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { pilot } from './newsletter'
+import { viewer } from './readerAccount'
 import { categories } from './feed'
 import { feedbackUrl, useReaderText } from './readerText'
 const { en, text, updatedText } = useReaderText()
@@ -12,6 +14,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   home: []
+  account: []
   news: []
   assistant: []
   menu: [event: MouseEvent]
@@ -113,6 +116,27 @@ watch([() => props.tab, () => props.active, en], reveal, { flush: 'post' })
         </nav>
       </div>
       <button
+        v-if="pilot"
+        class="reader-account"
+        :aria-label="
+          viewer?.membership?.tier === 'pro'
+            ? text('我的账户 · HotDay Pro', 'My account · HotDay Pro')
+            : undefined
+        "
+        :class="{ signed: viewer }"
+        :data-action="viewer ? 'account' : 'login'"
+        aria-haspopup="dialog"
+        @click="emit('account')"
+      >
+        {{
+          viewer
+            ? viewer.membership?.tier === 'pro'
+              ? 'Pro'
+              : text('账户', 'Account')
+            : text('登录', 'Sign in')
+        }}
+      </button>
+      <button
         class="options"
         :aria-label="text('更多工具', 'More tools')"
         aria-controls="reader-tools"
@@ -127,3 +151,35 @@ watch([() => props.tab, () => props.active, en], reveal, { flush: 'post' })
     </div>
   </div>
 </template>
+
+<style scoped>
+.reader-account {
+  flex: none;
+  min-height: 36px;
+  padding: 5px 17px;
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  font: 500 15px/1.5 var(--sans);
+  color: var(--paper);
+  background: var(--ink);
+}
+.reader-account.signed {
+  color: var(--ink);
+  background: transparent;
+}
+.reader-account:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--paper);
+}
+@media (max-width: 760px) {
+  .reader-account {
+    font-size: 14px;
+    padding-inline: 11px;
+    min-height: 34px;
+  }
+  .brand-row:has(.reader-account) .reader-actions .contact {
+    display: none;
+  }
+}
+</style>

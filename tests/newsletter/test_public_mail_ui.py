@@ -17,7 +17,7 @@ def test_public_mail_controls(store, recover):
     store.base = base = f"http://127.0.0.1:{port}"
     app = create_app(store, stripe_test=Sandbox().gateway)
     mount_reader(app, pilot=True)
-    endpoint = "request-management" if recover else "subscribe"
+    endpoint = "auth/start"
     address = "reader+one@example.org"
     sent = []
     responses = iter(
@@ -55,23 +55,23 @@ def test_public_mail_controls(store, recover):
             if recover:
                 page.add_init_script("localStorage.setItem('hotday-review-locale', 'en')")
             page.goto(base + "/#live/" + ("manage" if recover else "subscribe"))
-            email = page.locator("#reader-email")
+            email = page.locator("#login-email")
             if not recover:
                 expect(action(page, "choose-sample")).to_be_visible()
                 expect(email).to_have_count(0)
                 action(page, "choose-sample").click()
             verify = page.locator("#mail-answer")
-            submit = action(page, endpoint)
-            resend = action(page, "resend")
+            submit = action(page, "login-send")
+            resend = action(page, "login-resend")
             email.fill(address)
-            form = page.locator(".signup form")
+            form = page.locator(".reader-login")
             expect(form).not_to_contain_text("invited" if recover else "测试邮箱")
             expect(form.locator('input[name="format"], input[name="slot"], #weekdays')).to_have_count(0)
             expect(verify).to_have_count(0)
             submit.click()
             expect(resend).to_be_disabled()
             expect(resend).to_contain_text("Resend in" if recover else "秒后可重发")
-            expect(action(page, "correct")).to_be_enabled()
+            expect(action(page, "login-edit")).to_be_enabled()
             assert "challenge_id" not in sent[0]
             page.clock.fast_forward(61000)
             resend.click()
@@ -87,10 +87,9 @@ def test_public_mail_controls(store, recover):
             verify.press("Enter")
             expect(resend).to_be_disabled()
             assert sent[3]["challenge_id"] == "b" and sent[3]["challenge_answer"] == "11"
-            if not recover:
-                assert sent[3]["correction"] == "one"
-                assert all(request["plan"] == "sample" for request in sent)
-            action(page, "correct").click()
+            assert all("plan" not in request and "correction" not in request for request in sent)
+            assert sent[3]["lang"] == ("en" if recover else "zh")
+            action(page, "login-edit").click()
             expect(submit).to_be_disabled()
             email.fill("reader+two@example.org")
             submit.click()

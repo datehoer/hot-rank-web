@@ -1,0 +1,165 @@
+"""Exercise the public reader with the local SMTP inbox and simulated Stripe."""
+
+import re
+
+import pytest
+from playwright.sync_api import expect
+
+from .test_billing_browser import checkout_site, no_member_controls, wait_for_mail
+from .test_browser import action
+from .test_readers import EMAIL, rows
+
+
+def sign_in(page, inbox):
+    dialog = page.locator("dialog[open]")
+    dialog.locator("#login-email").fill(EMAIL)
+    action(dialog, "login-send").click()
+    message = wait_for_mail(inbox, 1)
+    assert str(message["To"]) == EMAIL
+    body = message.get_body(("plain",)).get_content()
+    code = re.search(r"(?<!\d)\d{6}(?!\d)", body)
+    assert code
+    dialog.locator("#login-code").fill(code[0])
+    action(dialog, "login-verify").click()
+    expect(action(page, "account")).to_be_visible()
+
+
+def choose_from_preview(page, plan):
+    home = page.url
+    page.locator(".issue-strip .try").click()
+    dialog = page.locator("dialog[open]")
+    action(dialog, "subscribe").click()
+    action(dialog, "choose-" + plan).click()
+    expect(page).to_have_url(home)
+    assert len(page.context.pages) == 1
+    return dialog
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_login_preview_checkout_and_returning_member(store, inbox, width):
+    with checkout_site(store, width) as (page, stripe, base):
+        page.goto(base + "/")
+        action(page, "open-subscription").click()
+        dialog = page.locator("dialog[open]")
+        expect(dialog).to_contain_text("$2.99")
+        expect(dialog).to_contain_text("$29.99")
+        action(dialog, "preview").click()
+        action(dialog, "pdf").wait_for()
+        action(dialog, "archive").click()
+        expect(dialog.locator(".archive")).to_be_visible()
+        action(dialog, "dialog-back").click()
+        action(dialog, "pdf").wait_for()
+        dialog.locator(".dialog-page").evaluate("el => el.scrollTop = 130")
+        action(dialog, "subscribe").click()
+        expect(dialog).to_contain_text("$2.99")
+        action(dialog, "dialog-close").click()
+        expect(page).to_have_url(base + "/")
+        action(page, "login").click()
+        sign_in(page, inbox)
+        page.reload()
+        expect(action(page, "account")).to_be_visible()
+        assert not rows(store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL")
+        assert not rows(store, "SELECT id FROM deliveries")
+        assert not stripe.checkouts
+
+        # Closing a preview should reveal the same feed without rebuilding it.
+        teaser = page.locator(".issue-strip .teaser")
+        expect(teaser).to_contain_text("013")
+        original = teaser.element_handle()
+        y = page.evaluate("() => { window.scrollTo(0, 12); return window.scrollY }")
+        teaser.click()
+        expect(page.locator("dialog[open]")).to_contain_text("013")
+        expect(page).to_have_url(base + "/")
+        page.keyboard.press("Escape")
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        assert original.evaluate("node => node.isConnected")
+        assert page.evaluate("window.scrollY") == y
+
+        dialog = choose_from_preview(page, "year")
+        action(dialog, "billing-checkout").wait_for()
+        no_member_controls(page)
+        assert not stripe.checkouts
+        action(dialog, "billing-checkout").click()
+        page.wait_for_url("https://checkout.stripe.com/**")
+        assert stripe.form["line_items[0][price]"] == "price_year"
+        assert len(page.context.pages) == 1
+        stripe.complete(status="active")
+        page.goto(stripe.form["success_url"])
+        expect(page.locator("[data-billing]")).to_have_attribute("data-tier", "pro")
+        expect(action(page, "preferences")).to_be_visible()
+        assert not rows(store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL")
+        action(page, "preferences").click()
+        expect(action(page, "unsubscribe")).to_be_visible()
+        assert rows(store, "SELECT id FROM subscribers WHERE status='active'")
+
+        page.goto(base + "/")
+        page.reload()
+        action(page, "open-subscription").click()
+        expect(action(page, "choose-month")).to_have_count(0)
+        expect(page.locator("[data-billing]")).to_have_attribute("data-tier", "pro")
+        expect(action(page, "preferences")).to_be_visible()
+        assert len(inbox.files()) == 1
+        action(page, "logout").click()
+        expect(action(page, "login")).to_be_visible()
+        page.reload()
+        expect(action(page, "login")).to_be_visible()
+        no_member_controls(page)
+
+
+@pytest.mark.parametrize("plan", ["month", "sample"])
+def test_anonymous_choice_survives_email_login(store, inbox, plan):
+    with checkout_site(store, 390) as (page, stripe, base):
+        page.goto(base + "/")
+        dialog = choose_from_preview(page, plan)
+        sign_in(page, inbox)
+        button = action(dialog, "claim-free" if plan == "sample" else "billing-checkout")
+        button.wait_for()
+        no_member_controls(page)
+        assert not stripe.checkouts
+        assert len(inbox.files()) == 1
+        assert not rows(store, "SELECT id FROM deliveries")
+        button.click()
+        if plan == "sample":
+            expect(dialog).to_contain_text("样刊已安排发送")
+            sample = wait_for_mail(inbox, 2)
+            assert "013" in sample["Subject"]
+            assert not list(sample.iter_attachments())
+            assert not stripe.checkouts
+        else:
+            page.wait_for_url("https://checkout.stripe.com/**")
+            assert stripe.form["line_items[0][price]"] == "price_month"
+            page.goto(stripe.form["cancel_url"])
+            expect(action(page, "billing-checkout")).to_be_visible()
+            expect(action(page, "billing-abandon")).to_be_visible()
+            assert not rows(store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL")
+            assert len(inbox.files()) == 1
+            assert not rows(store, "SELECT id FROM deliveries")
+        no_member_controls(page)
+
+
+def test_reopen_login_and_logout_in_another_tab(store, inbox):
+    with checkout_site(store, 320) as (page, stripe, base):
+        page.goto(base + "/")
+        action(page, "login").click()
+        page.locator("#login-email").fill(EMAIL)
+        action(page, "login-send").click()
+        expect(page.locator("#login-code")).to_be_focused()
+        body = wait_for_mail(inbox, 1).get_body(("plain",)).get_content()
+        code = re.search(r"(?<!\d)\d{6}(?!\d)", body)[0]
+        page.keyboard.press("Escape")
+        action(page, "login").click()
+        expect(action(page, "login-resend")).to_be_disabled()
+        page.locator("#login-code").fill("000000" if code != "000000" else "000001")
+        action(page, "login-verify").click()
+        expect(page.locator("#login-error")).to_be_visible()
+        page.locator("#login-code").fill(code)
+        action(page, "login-verify").click()
+        expect(action(page, "choose-month")).to_be_visible()
+        other = page.context.new_page()
+        other.goto(base + "/#live/manage")
+        action(other, "logout").click()
+        expect(page.locator("#login-email")).to_be_visible()
+        expect(action(page, "choose-month")).to_have_count(0)
+        assert not stripe.checkouts
+        assert len(inbox.files()) == 1
+        other.close()

@@ -84,3 +84,18 @@ CREATE TABLE IF NOT EXISTS stripe_test_memberships (
 CREATE TABLE IF NOT EXISTS stripe_test_events (
  event_id text PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Signing in does not opt a reader in to mail. A new code replaces the previous
+-- code for that address. The browser gets the challenge ID and the mailbox gets
+-- the digits. Neither value nor the session cookie is stored here in plaintext.
+CREATE TABLE IF NOT EXISTS reader_logins (
+ subscriber_id bigint PRIMARY KEY REFERENCES subscribers ON DELETE CASCADE,
+ request_digest text UNIQUE NOT NULL, code_digest text NOT NULL,
+ attempts_left smallint NOT NULL CHECK(attempts_left BETWEEN 0 AND 5),
+ expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reader_sessions (
+ digest text PRIMARY KEY, subscriber_id bigint NOT NULL REFERENCES subscribers ON DELETE CASCADE,
+ account_id text NOT NULL UNIQUE, expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reader_session_expiry ON reader_sessions(expires_at);

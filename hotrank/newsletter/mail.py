@@ -110,6 +110,28 @@ def notice(store, recipient, purpose, url, lang="zh", *, plan=None) -> EmailMess
     return msg
 
 
+def login_code(store, recipient, code, lang):
+    if not re.fullmatch(r"[0-9]{6}", code):
+        raise ValueError("invalid_code")
+    subject = "HotDay · Sign-in code" if lang == "en" else "HotDay · 登录验证码"
+    hint = (
+        "Use this code within 10 minutes. Do not share it with anyone. "
+        "If you did not request a code, ignore this email."
+        if lang == "en" else "请在 10 分钟内输入验证码。请勿分享给任何人。如果不是你本人申请，请忽略这封邮件。"
+    )
+    msg = _message(store, recipient, subject)
+    msg.set_content(f"{subject}\n\n{code}\n\n{hint}")
+    msg.add_alternative(
+        f"""<!doctype html><html lang="{"en" if lang == "en" else "zh-CN"}"><meta charset="utf-8">
+<title>{subject}</title><body style="color:{INK};font:17px/1.7 {FONT};margin:0">
+<div style="max-width:540px;padding:30px 6%;margin:auto;background:{PAPER}">
+<div style="font:bold 46px/1.5 {SERIF};border-bottom:2px solid {INK}">HotDay</div>
+<p>{subject}</p><strong style="font-size:32px;letter-spacing:4px">{code}</strong>
+<p>{hint}</p></div></body></html>""", subtype="html",
+    )
+    return msg
+
+
 def _reader_links(store, issue, links, english):
     if issue.get("pdf") != f"/api/press/issues/{issue['id']}/pdf":
         raise ValueError("invalid_download")

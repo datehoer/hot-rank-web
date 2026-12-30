@@ -78,23 +78,28 @@ export class PressError extends Error {
   }
 }
 
-export async function pressRequest<T>(path: string, body?: object): Promise<T> {
+export async function pressRequest<T>(path: string, body?: object, owner?: string): Promise<T> {
+  const auth = path.startsWith('auth/')
   const response = await fetch('/api/press/' + path, {
     ...(body
       ? {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(auth && owner ? { 'X-HotDay-Account': owner } : {}),
+          },
           body: JSON.stringify(body),
         }
       : { method: 'GET' }),
-    signal: AbortSignal.timeout(path.startsWith('billing/') ? 45000 : 15000),
-    credentials: 'omit',
+    signal: AbortSignal.timeout(path.includes('billing/') ? 45000 : 15000),
+    credentials: auth ? 'same-origin' : 'omit',
     referrerPolicy: 'origin',
     cache: 'no-store',
   })
   if (!response.ok) {
     const limit =
-      response.status === 429 && (path === 'subscribe' || path === 'request-management')
+      response.status === 429 &&
+      (path === 'auth/start' || path === 'subscribe' || path === 'request-management')
         ? await mailLimit(response)
         : undefined
     throw new PressError(response.status, limit)

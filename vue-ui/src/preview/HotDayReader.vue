@@ -22,8 +22,10 @@ import { resolvePressPage, switchPage, type PressPage } from './readerMotion'
 import PressPreview from './PressPreview.vue'
 import PressLibrary from './PressLibrary.vue'
 import ReaderSubscription from './ReaderSubscription.vue'
+import ReaderDialog, { type DialogEntry } from './ReaderDialog.vue'
+import { useReaderAccount, viewer } from './readerAccount'
 import { restoreCheckout } from './checkout'
-import { newsletterEnabled, useIssueText, useLatestIssue } from './newsletter'
+import { newsletterEnabled, pilot, useIssueText, useLatestIssue } from './newsletter'
 import BoardDetail from './BoardDetail.vue'
 import './edition.css'
 
@@ -53,6 +55,19 @@ const press = computed(() => pressRoute.value?.page ?? null)
 const pressKey = ref('')
 const pressPart = ref('')
 const { latest, refreshIssue } = useLatestIssue()
+useReaderAccount()
+const sheet = ref<DialogEntry>()
+let checkoutResult: ReturnType<typeof restoreCheckout>
+function display(entry: DialogEntry) {
+  menuOpen.value = false
+  panel.value = null
+  sheet.value = entry
+}
+function dismissSheet() {
+  sheet.value = undefined
+  if (/^#live\/(subscribe|manage|login)\/?$/.test(location.hash))
+    history.replaceState(history.state, '', '#live')
+}
 const { label, date, count } = useIssueText()
 watch(press, (page) => {
   if (!page || page === 'read' || page === 'subscribe') void refreshIssue()
@@ -111,6 +126,15 @@ const selected = computed(() => sections.value.find((s) => s.name === selectedNa
 const newsPage = ref(false)
 const inner = computed(() => !!press.value || !!selected.value || newsPage.value)
 function navigate(path: string) {
+  if (pilot) {
+    if (path === '/manage' || path === '/login') return display({ page: 'account' })
+    if (path === '/subscribe')
+      return display({ page: viewer.value?.membership?.tier === 'pro' ? 'account' : 'plans' })
+    if (path === '/read' || path.startsWith('/issue/'))
+      return display({ page: 'preview', entry: path.split('/')[2] })
+    if (path.startsWith('/archive'))
+      return display({ page: 'archive', entry: path.split('/')[2], before: path.split('/')[3] })
+  }
   const hash = '#live' + path
   if (location.hash === hash || (!location.hash && !path)) {
     toTop()
@@ -237,6 +261,12 @@ function chooseCategory(name: string) {
 let depth = 0
 function setRoute(initial = false, home = false) {
   const [name, subpage, key, position] = location.hash.slice(1).split('/')
+  if (pilot && name === 'live' && !key && ['login', 'manage', 'subscribe'].includes(subpage)) {
+    display({ page: subpage === 'subscribe' ? 'plans' : 'account', returning: checkoutResult })
+    checkoutResult = undefined
+    return
+  }
+  sheet.value = undefined
   const page = resolvePressPage(subpage)
   // Resolve old design bookmarks to the live reader. Keep links to real sections.
   const known = page || subpage === 'news' || subpage === 'board' || subpage === 'category'
@@ -274,7 +304,7 @@ function setRoute(initial = false, home = false) {
   else switchPage(apply, home ? 0 : (history.state?.readerY ?? 0), returning)
 }
 if (browser) {
-  if (newsletterEnabled) restoreCheckout()
+  if (newsletterEnabled) checkoutResult = restoreCheckout()
   history.scrollRestoration = 'manual'
   setRoute(true)
   window.addEventListener('hashchange', () => setRoute())
@@ -371,6 +401,7 @@ function manage() {
       :updated="updated"
       :busy="busy"
       :menu-open="menuOpen"
+      @account="display({ page: 'account' })"
       @home="goHome"
       @category="chooseCategory"
       @press="openPress"
@@ -504,7 +535,26 @@ function manage() {
               class="try"
               @click="openPress('read')"
             >
-              {{ text('阅读', 'Read') }}<span aria-hidden="true">→</span>
+              {{
+                pilot && viewer?.membership?.tier !== 'pro'
+                  ? text('试读', 'Preview')
+                  : text('阅读', 'Read')
+              }}<span aria-hidden="true">→</span>
+            </button>
+            <button
+              v-if="pilot"
+              data-action="open-subscription"
+              class="open-subscription"
+              aria-haspopup="dialog"
+              @click="navigate(viewer?.membership?.pending ? '/manage' : '/subscribe')"
+            >
+              {{
+                viewer?.membership?.tier === 'pro'
+                  ? text('会员中心', 'Account')
+                  : viewer?.membership?.pending
+                    ? text('继续付款', 'Checkout')
+                    : text('订阅', 'Subscribe')
+              }}
             </button>
             <button
               class="dismiss"
@@ -570,6 +620,14 @@ function manage() {
       </template>
     </main>
   </div>
+  <ReaderDialog
+    v-if="sheet"
+    :key="sheet.page"
+    :start="sheet"
+    :latest="latest"
+    @close="dismissSheet"
+    @retry="refreshIssue"
+  />
   <ReaderTools
     v-if="browser"
     ref="tools"

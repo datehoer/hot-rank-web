@@ -81,6 +81,32 @@ class Pilot(Resend):
         if purpose == "confirm" and not plan:
             plan = "sample"
         rid = channel.send(mail.notice(self.store, channel.recipient, purpose, url, lang, plan=plan))
+        return self._track_notice(rid, sid, now)
+
+    def send_login(self, sid, challenge, code, lang):
+        from .account import login_digest
+        from .readers import _digest
+
+        if not self.public:
+            raise Rejected(False)
+        with self.store.tx() as cur:
+            serial(cur)
+            now = self.store.now()
+            cur.execute(
+                """SELECT s.email FROM reader_logins l JOIN subscribers s ON s.id=l.subscriber_id
+                   WHERE s.id=%s AND s.suppressed IS NULL AND l.request_digest=%s AND l.code_digest=%s
+                   AND l.attempts_left>0 AND l.expires_at>statement_timestamp()""",
+                (sid, _digest(challenge), login_digest(challenge, code)),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise Rejected(False)
+            channel = self._channel(row["email"])
+            self._reserve(cur, "login:" + reference(challenge))
+        rid = channel.send(mail.login_code(self.store, channel.recipient, code, lang))
+        return self._track_notice(rid, sid, now)
+
+    def _track_notice(self, rid, sid, now):
         with self.store.tx() as cur:
             cur.execute(
                 """INSERT INTO demo_notices(resend_id, subscriber_id, created_at, next_check)

@@ -63,13 +63,18 @@ class Inspect(Link):
     purpose: Literal["confirm", "unsubscribe", "feedback"]
 
 
-class Control(Link):
+class ReaderAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     action: Literal["view", "preferences", "pause", "resume", "unsubscribe", "sample", "free_sample"]
     slot: Slot | None = None
     format: Format | None = None
     weekdays: StrictBool | None = None
     days: Literal[7, 30] | None = None
     until: date | None = None
+
+
+class Control(ReaderAction, Link):
+    pass
 
 
 class Rating(Link):
@@ -179,10 +184,21 @@ def _deliver_notice(store, sid, email, purpose, raw, lang, plan=None):
             _event(cur, store.now(), sid, "notice_failed")
 
 
-def _apply(request, tasks, data: Address):
-    store = request.app.state.store
+def check_mail_address(store, data: Address):
     if store.transport is None:
         raise HTTPException(503, "mail_not_configured")
+    if public_mail.enabled(store):
+        # The offline inbox accepts reserved .test domains. The hosted Demo must not.
+        try:
+            address(data.email)
+        except ValueError:
+            raise HTTPException(422, "invalid_input") from None
+    elif isinstance(store.transport, Resend) and data.email != store.transport.recipient:
+        raise HTTPException(403, "invited_address_required")
+
+
+def _apply(request, tasks, data: Address):
+    store = request.app.state.store
     public = public_mail.enabled(store)
     plan = data.plan if isinstance(data, Application) else None
     if plan in ("month", "year") and not request.app.state.billing_enabled:
@@ -193,14 +209,7 @@ def _apply(request, tasks, data: Address):
         data = data.model_copy(
             update={"slot": "both" if plan else data.slot, "format": "light", "weekdays": False}
         )
-    if public:
-        # The offline inbox accepts reserved .test domains. The hosted Demo must not.
-        try:
-            address(data.email)
-        except ValueError:
-            raise HTTPException(422, "invalid_input") from None
-    elif isinstance(store.transport, Resend) and data.email != store.transport.recipient:
-        raise HTTPException(403, "invited_address_required")
+    check_mail_address(store, data)
     receipt = token_urlsafe(32)
     with store.tx() as cur:
         db.serial(cur)
@@ -280,6 +289,23 @@ def inspect_link(request: Request, data: Inspect):
         return result
 
 
+def activate_reader(cur, now, reader, prefs):
+    """Explicit opt-in, via a confirmation link or a verified reader's own action."""
+    sid = reader["id"]
+    cur.execute(
+        """UPDATE subscribers SET status='active', confirmed_at=COALESCE(confirmed_at,%s),
+                   eligible_since=%s, unsubscribed_at=NULL, paused_until=NULL,
+                   eligible_after_issue=(SELECT COALESCE(MAX(publication),0) FROM issues WHERE state='published'),
+                   slot=%s, format=%s, weekdays=%s, lang=%s WHERE id=%s""",
+        (now, now, prefs["slot"], prefs["format"], prefs["weekdays"], prefs["lang"], sid),
+    )
+    cur.execute(
+        "UPDATE tokens SET used_at=%s WHERE subscriber_id=%s AND purpose IN ('confirm','billing') AND used_at IS NULL",
+        (now, sid),
+    )
+    _event(cur, now, sid, "resubscribed" if reader["confirmed_at"] else "confirmed")
+
+
 @router.post("/confirm")
 def confirm(request: Request, tasks: BackgroundTasks, data: Link):
     from . import queue
@@ -298,18 +324,7 @@ def confirm(request: Request, tasks: BackgroundTasks, data: Link):
         if demo:
             # Outstanding Demo links may still carry old weekday preferences.
             prefs.update(weekdays=False, format="light")
-        cur.execute(
-            """UPDATE subscribers SET status='active', confirmed_at=COALESCE(confirmed_at,%s),
-                       eligible_since=%s, unsubscribed_at=NULL, paused_until=NULL,
-                       eligible_after_issue=(SELECT COALESCE(MAX(publication),0) FROM issues WHERE state='published'),
-                       slot=%s, format=%s, weekdays=%s, lang=%s WHERE id=%s""",
-            (now, now, prefs["slot"], prefs["format"], prefs["weekdays"], prefs["lang"], sid),
-        )
-        cur.execute(
-            "UPDATE tokens SET used_at=%s WHERE subscriber_id=%s AND purpose IN ('confirm','billing') AND used_at IS NULL",
-            (now, sid),
-        )
-        _event(cur, now, sid, "resubscribed" if reader["confirmed_at"] else "confirmed")
+        activate_reader(cur, now, reader, prefs)
         manage = issue_token(cur, store, sid, "manage", preferences={"plan": plan} if plan else None)
         first_id = None
         if (
@@ -381,6 +396,14 @@ def _summary(cur, sid):
 
 @router.post("/manage")
 def manage(request: Request, tasks: BackgroundTasks, data: Control):
+    def lookup(cur, now):
+        return _lookup(cur, data.token, "manage", now,
+                       billing=request.app.state.billing_enabled and data.action == "view")
+
+    return reader_controls(request, tasks, data, lookup, demo=request.app.state.billing_enabled)
+
+
+def reader_controls(request: Request, tasks: BackgroundTasks, data: ReaderAction, lookup, *, demo: bool):
     from . import queue
 
     store = request.app.state.store
@@ -388,12 +411,11 @@ def manage(request: Request, tasks: BackgroundTasks, data: Control):
         db.serial(cur)
         now = store.now()
         refresh(cur, now)
-        reader = _lookup(cur, data.token, "manage", now,
-                         billing=request.app.state.billing_enabled and data.action == "view")
+        reader = lookup(cur, now)
         sid = reader["id"]
         first_id = None
         public = public_mail.enabled(store)
-        demo = request.app.state.billing_enabled or public
+        demo = demo or public
         claim = False
         if data.action == "sample" or (demo and data.action in ("preferences", "pause", "resume")):
             _require_pro(cur, sid)
