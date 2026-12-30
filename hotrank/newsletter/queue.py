@@ -8,6 +8,7 @@ the message but before the application observed a reply.
 from datetime import timedelta
 
 from .db import BJ, serial
+from .resend import Resend, reference
 from .sandbox import Rejected
 
 
@@ -119,6 +120,8 @@ def candidates(cur, issue, now):
 def start(store, issue_id):
     from .readers import refresh
 
+    if isinstance(store.transport, Resend) and store.transport.public:
+        raise ValueError("sample_only")
     with store.tx() as cur:
         serial(cur)
         now = store.now()
@@ -152,6 +155,8 @@ def pause(store, issue_id, paused):
 def extra(store, issue_id, subscriber_id=None, reason=""):
     from .readers import refresh
 
+    if subscriber_id is not None and isinstance(store.transport, Resend) and store.transport.public:
+        raise ValueError("sample_only")
     with store.tx() as cur:
         serial(cur)
         now = store.now()
@@ -245,8 +250,13 @@ def run_one(store, *, only=None, issue_id=None):
             return False
         issue = _published(cur, job["issue_id"])
         reason = None if issue else "not_published"
-        from .resend import Resend, reference
-
+        if (
+            isinstance(store.transport, Resend)
+            and store.transport.public
+            and job["kind"] not in ("first", "test")
+        ):
+            _finish(cur, now, job, "skipped", "sample_only")
+            return True
         proof = store.transport.recipient if isinstance(store.transport, Resend) else "proof@example.test"
         s = {"email": proof, "format": "full", "lang": "zh"}
         if job["subscriber_id"] is not None:

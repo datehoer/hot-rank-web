@@ -3,6 +3,7 @@ import { useReaderText } from './readerText'
 
 export const newsletterEnabled =
   !import.meta.env.SSR && document.documentElement.dataset.newsletter === 'on'
+export const pilot = !import.meta.env.SSR && document.documentElement.dataset.pilot === 'on'
 export const publicationPages = ['read', 'issue', 'archive'] as const
 export type PublicationPage = (typeof publicationPages)[number]
 export const subscriptionPages = [
@@ -40,8 +41,39 @@ export type Resource<T> =
   | { status: 'loading' }
   | { status: 'error'; code: number }
 
+export interface MailChallenge {
+  id: string
+  question: string
+}
+export type MailLimit =
+  | { detail: 'challenge_required'; challenge: MailChallenge }
+  | {
+      detail: 'too_many_requests' | 'mail_cooldown' | 'mail_budget_exhausted'
+      retry_after: number
+    }
+
+async function mailLimit(response: Response): Promise<MailLimit | undefined> {
+  // Nginx can also return a 429 without a JSON body.
+  const data = await response.json().catch(() => null)
+  if (data?.detail === 'challenge_required') {
+    const challenge = data.challenge
+    if (typeof challenge?.id === 'string' && typeof challenge?.question === 'string') {
+      return { detail: data.detail, challenge }
+    }
+  } else if (
+    ['too_many_requests', 'mail_cooldown', 'mail_budget_exhausted'].includes(data?.detail) &&
+    Number.isSafeInteger(data.retry_after) &&
+    data.retry_after > 0
+  ) {
+    return { detail: data.detail, retry_after: data.retry_after }
+  }
+}
+
 export class PressError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly limit?: MailLimit,
+  ) {
     super('Could not complete the request.')
   }
 }
@@ -60,7 +92,13 @@ export async function pressRequest<T>(path: string, body?: object): Promise<T> {
     referrerPolicy: 'origin',
     cache: 'no-store',
   })
-  if (!response.ok) throw new PressError(response.status)
+  if (!response.ok) {
+    const limit =
+      response.status === 429 && (path === 'subscribe' || path === 'request-management')
+        ? await mailLimit(response)
+        : undefined
+    throw new PressError(response.status, limit)
+  }
   return response.json()
 }
 
@@ -155,25 +193,26 @@ export function usePreferenceText() {
 export function useReaderTask() {
   const busy = shallowRef(false)
   const error = shallowRef<number | null>(null)
+  const limit = shallowRef<MailLimit>()
   async function run(task: () => Promise<void>) {
     if (busy.value) return
     busy.value = true
     error.value = null
+    limit.value = undefined
     try {
       await task()
     } catch (err) {
       error.value = statusCode(err)
+      if (err instanceof PressError) limit.value = err.limit
     } finally {
       busy.value = false
     }
   }
   const { text } = useReaderText()
   function message(invalid: string) {
-    if (error.value === 403 && document.documentElement.dataset.pilot === 'on')
-      return text('请使用指定的测试邮箱。', 'Please use the invited email address.')
     if (error.value === 422) return invalid
     if (error.value === 429)
-      return text('请求过于频繁，请一小时后再试。', 'Too many requests. Try again in an hour.')
+      return text('请求过于频繁，请稍后再试。', 'Too many requests. Try again later.')
     if (error.value === 503)
       return text('邮件服务暂不可用，请稍后重试。', 'Mail is unavailable. Please try again later.')
     return text(
@@ -181,5 +220,5 @@ export function useReaderTask() {
       'Request incomplete. Check your connection and try again.',
     )
   }
-  return { busy, error, run, message }
+  return { busy, error, run, message, limit }
 }

@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from hotrank.newsletter.db import ROOT
 
 
-def test_demo_preserves_live_rankings_and_enables_invited_subscriptions(tmp_path):
+def test_demo_preserves_live_rankings_and_enables_sample_subscriptions(tmp_path):
     renderer = ROOT / ".press-local/renderer"
     for name in ("snapshot.mjs", "index.html"):
         shutil.copy(renderer / name, tmp_path)

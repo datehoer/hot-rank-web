@@ -14,8 +14,8 @@ from psycopg2.extras import Json
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import db
-from .resend import Resend
+from . import db, public_mail
+from .resend import Resend, address
 from .sandbox import Rejected
 
 router = APIRouter()
@@ -28,6 +28,8 @@ class Address(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(max_length=320)
     lang: Literal["zh", "en"] = "zh"
+    challenge_id: str | None = Field(default=None, max_length=80)
+    challenge_answer: str | None = Field(default=None, max_length=10)
 
     @field_validator("email")
     @classmethod
@@ -166,7 +168,10 @@ def _deliver_notice(store, sid, email, purpose, raw, lang):
     page = "manage" if purpose == "billing" else purpose
     url = f"{store.base}/#live/{page}/{raw}"
     try:
-        store.transport.send(mail.notice(store, email, purpose, url, lang))
+        if public_mail.enabled(store):
+            store.transport.send_notice(sid, purpose, raw, lang)
+        else:
+            store.transport.send(mail.notice(store, email, purpose, url, lang))
     except (Rejected, OSError, ValueError):
         # Keep SMTP diagnostics (which may contain a recipient) out of the logs.
         with store.tx() as cur:
@@ -177,13 +182,25 @@ def _apply(request, tasks, data: Address):
     store = request.app.state.store
     if store.transport is None:
         raise HTTPException(503, "mail_not_configured")
-    if isinstance(store.transport, Resend) and data.email != store.transport.recipient:
+    public = public_mail.enabled(store)
+    if public:
+        # The offline inbox accepts reserved .test domains. The hosted Demo must not.
+        try:
+            address(data.email)
+        except ValueError:
+            raise HTTPException(422, "invalid_input") from None
+    elif isinstance(store.transport, Resend) and data.email != store.transport.recipient:
         raise HTTPException(403, "invited_address_required")
     receipt = token_urlsafe(32)
-    now = store.now()
     with store.tx() as cur:
         db.serial(cur)
-        _rate_limit(cur, now, request, data.email)
+        now = store.now()
+        if public:
+            blocked = public_mail.check(cur, now, request, data)
+            if blocked is not None:
+                return blocked
+        else:
+            _rate_limit(cur, now, request, data.email)
         if isinstance(data, Application):
             # A correction receipt only revokes this browser's unconfirmed request.
             # Never give a person who knows an address control over another session.
@@ -215,18 +232,17 @@ def _apply(request, tasks, data: Address):
                 prefs = data.model_dump(include={"slot", "format", "weekdays", "lang"})
                 raw = issue_token(cur, store, sid, "confirm", preferences=prefs, correction=receipt)
                 tasks.add_task(_deliver_notice, store, sid, data.email, "confirm", raw, data.lang)
-    return receipt
+    return {"request": receipt} if isinstance(data, Application) else {"status": "accepted"}
 
 
 @router.post("/subscribe", status_code=202)
 def subscribe(request: Request, tasks: BackgroundTasks, data: Application):
-    return {"request": _apply(request, tasks, data)}
+    return _apply(request, tasks, data)
 
 
 @router.post("/request-management", status_code=202)
 def request_management(request: Request, tasks: BackgroundTasks, data: Address):
-    _apply(request, tasks, data)
-    return {"status": "accepted"}
+    return _apply(request, tasks, data)
 
 
 @router.post("/inspect")
@@ -259,6 +275,9 @@ def confirm(request: Request, tasks: BackgroundTasks, data: Link):
         db.serial(cur)
         now = store.now()
         reader = _lookup(cur, data.token, "confirm", now)
+        public = public_mail.enabled(store)
+        if public and reader["suppressed"]:
+            raise HTTPException(410, "expired_link")
         sid, prefs = reader["id"], reader["preferences"]
         cur.execute(
             """UPDATE subscribers SET status='active', confirmed_at=COALESCE(confirmed_at,%s),
@@ -273,7 +292,8 @@ def confirm(request: Request, tasks: BackgroundTasks, data: Link):
         )
         _event(cur, now, sid, "resubscribed" if reader["confirmed_at"] else "confirmed")
         manage = issue_token(cur, store, sid, "manage")
-        first_id = queue.first(cur, store, sid)
+        # Demo readers get one introductory issue, even after switching editions.
+        first_id = None if public and reader["confirmed_at"] else queue.first(cur, store, sid)
     if store.auto_send and first_id:
         tasks.add_task(queue.run_one, store, only=first_id)
     return {"status": "confirmed", "manage": manage}

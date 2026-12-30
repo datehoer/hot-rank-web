@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import IssueCover from './IssueCover.vue'
 import ReaderPreferences from './ReaderPreferences.vue'
 import { useReaderText } from './readerText'
 import {
+  pilot,
   pressRequest,
   useIssueText,
   useReaderTask,
   type Resource,
   type Issue,
+  type MailChallenge,
   type Preferences,
 } from './newsletter'
 
@@ -16,8 +18,7 @@ const props = defineProps<{ latest: Resource<Issue>; recover: boolean }>()
 const emit = defineEmits<{ navigate: [path: string]; retry: [] }>()
 const { en, text } = useReaderText()
 const { stamp, count } = useIssueText()
-const { busy, run, error, message } = useReaderTask()
-const pilot = !import.meta.env.SSR && document.documentElement.dataset.pilot === 'on'
+const { busy, run, error, message, limit } = useReaderTask()
 const email = ref('')
 const input = ref<HTMLInputElement>()
 const prefs = ref<Preferences>({ slot: 'both', format: 'light', weekdays: false })
@@ -25,10 +26,68 @@ const pending = ref(false)
 const resent = ref(false)
 const correction = ref<string>()
 const answer = ref<HTMLElement>()
+const challenge = ref<MailChallenge>()
+const solution = ref('')
+const solutionInput = ref<HTMLInputElement>()
+const retryChallenge = ref(false)
+const seconds = ref(0)
+const waitingFor = ref('')
+const waiting = computed(
+  () => seconds.value > 0 && (!waitingFor.value || waitingFor.value === email.value.toLowerCase()),
+)
+const countdown = computed(() => {
+  const s = seconds.value
+  if (pending.value && !limit.value) return text(`${s} 秒后可重发`, `Resend in ${s}s`)
+  if (s > 60) {
+    const minutes = Math.ceil(s / 60)
+    return text(`${minutes} 分钟后重试`, `Retry in ${minutes} min`)
+  }
+  return text(`${s} 秒后重试`, `Retry in ${s}s`)
+})
+const warning = computed(() => {
+  if (waiting.value) {
+    switch (limit.value?.detail) {
+      case 'mail_budget_exhausted':
+        return text('今天的邮件发送额度已用完。', 'The daily email limit has been reached.')
+      case 'mail_cooldown':
+        return text('刚刚已申请过邮件，请稍候。', 'You just requested an email. Please wait.')
+      case 'too_many_requests':
+        return text('请求过于频繁，请稍后再试。', 'Too many requests. Please try again later.')
+    }
+  }
+  if (error.value !== null) return message(text('请检查邮箱地址。', 'Check the email address.'))
+  return ''
+})
+const until = ref(0)
+watch(until, (end, _, cleanup) => {
+  const timer = window.setInterval(() => {
+    seconds.value = Math.max(0, Math.ceil((end - Date.now()) / 1000))
+    if (!seconds.value) window.clearInterval(timer)
+  }, 1000)
+  cleanup(() => window.clearInterval(timer))
+})
+function waitForRetry(duration: number, address = '') {
+  waitingFor.value = address.toLowerCase()
+  seconds.value = duration
+  until.value = Date.now() + duration * 1000
+}
+watch(email, () => {
+  challenge.value = undefined
+  solution.value = ''
+  error.value = null
+})
 
-function send() {
-  void run(async () => {
-    const address = { email: email.value.trim(), lang: en.value ? 'en' : 'zh' }
+async function send() {
+  if (busy.value || waiting.value) return
+  await run(async () => {
+    const address = {
+      email: email.value.trim(),
+      lang: en.value ? 'en' : 'zh',
+      ...(challenge.value && {
+        challenge_id: challenge.value.id,
+        challenge_answer: solution.value,
+      }),
+    }
     if (props.recover) {
       await pressRequest('request-management', address)
     } else {
@@ -39,11 +98,29 @@ function send() {
       })
       correction.value = result.request
     }
+    challenge.value = undefined
+    solution.value = ''
+    if (pilot) waitForRetry(60, address.email)
     resent.value = pending.value
     pending.value = true
     await nextTick()
     answer.value?.focus()
   })
+  const rule = limit.value
+  if (!rule) return
+  error.value = null
+  solution.value = ''
+  if (rule.detail === 'challenge_required') {
+    // Return to the original form with the submitted address and preferences intact.
+    pending.value = false
+    retryChallenge.value = !!challenge.value
+    challenge.value = rule.challenge
+    await nextTick()
+    solutionInput.value?.focus()
+  } else {
+    challenge.value = undefined
+    waitForRetry(rule.retry_after, rule.detail === 'mail_cooldown' ? email.value : '')
+  }
 }
 async function edit() {
   pending.value = false
@@ -81,20 +158,20 @@ async function edit() {
     <p class="caption">
       {{ text('没看到邮件？请检查垃圾邮件文件夹。', 'Can’t find it? Check your spam folder.') }}
     </p>
-    <p v-if="error !== null" class="accent" role="alert">
-      {{ message(text('请检查邮箱地址。', 'Check the email address.')) }}
-    </p>
+    <p v-if="warning" class="accent" role="alert">{{ warning }}</p>
     <p v-else-if="resent && !busy" role="status" class="accent">
       {{ text('已重新申请，请查收最新邮件。', 'Requested again. Look for the newest email.') }}
     </p>
     <div class="row">
-      <button class="primary" data-action="resend" :disabled="busy" @click="send">
+      <button class="primary" data-action="resend" :disabled="busy || waiting" @click="send">
         {{
           busy
             ? text('提交中…', 'Sending…')
-            : recover
-              ? text('重发管理链接', 'Resend link')
-              : text('重发确认信', 'Resend confirmation')
+            : waiting
+              ? countdown
+              : recover
+                ? text('重发管理链接', 'Resend link')
+                : text('重发确认信', 'Resend confirmation')
         }}
       </button>
       <button data-action="correct" :disabled="busy" @click="edit">
@@ -144,10 +221,7 @@ async function edit() {
         <p role="status">
           {{
             latest.code === 404
-              ? text(
-                  '暂无已发布的刊物。确认后可从下一期开始接收。',
-                  'No issues yet. Confirm now to start with the next edition.',
-                )
+              ? text('暂无已发布的刊物。', 'No issues yet.')
               : text('暂时无法加载刊物。', 'Could not load the editions.')
           }}
         </p>
@@ -163,14 +237,11 @@ async function edit() {
               : text('订阅全球早晚刊', 'Subscribe to HotDay')
           }}
         </h1>
-        <p v-if="pilot && recover" class="caption">
-          {{ text('请用受邀的测试邮箱申请管理链接。', 'Use the invited email to request your link.') }}
-        </p>
-        <p v-else-if="pilot" class="caption">
+        <p v-if="pilot && !recover" class="caption">
           {{
             text(
-              '体验版仅向指定测试邮箱发信。确认后可收取一期样刊，不会每天发送。',
-              'Only the invited address can receive mail. Confirm for one sample issue. No daily delivery.',
+              '首次确认邮箱后可收到一期样刊，体验期间不会每天发刊。你还可以体验 Stripe 测试付款，不会实际扣款。',
+              'Confirm your email to get one sample issue. No daily delivery. You can also try Stripe test checkout without a real charge.',
             )
           }}
         </p>
@@ -205,21 +276,41 @@ async function edit() {
           />
         </label>
         <ReaderPreferences v-if="!recover" v-model="prefs" />
-        <p v-if="error !== null" class="accent" role="alert">
-          {{ message(text('请检查邮箱地址。', 'Check the email address.')) }}
-        </p>
+        <label v-if="challenge" for="mail-answer">
+          {{
+            retryChallenge
+              ? text('验证未通过，请回答新问题', 'Try the new question to verify')
+              : text('请完成验证', 'Please verify')
+          }}
+          <span dir="ltr">{{ challenge.question }}</span>
+          <input
+            id="mail-answer"
+            ref="solutionInput"
+            v-model.trim="solution"
+            name="challenge_answer"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            required
+            maxlength="8"
+          />
+        </label>
+        <p v-if="warning" class="accent" role="alert">{{ warning }}</p>
         <div class="row spread">
           <button
             class="primary"
             type="submit"
+            :disabled="waiting"
             :data-action="recover ? 'request-management' : 'subscribe'"
           >
             {{
               busy
                 ? text('提交中…', 'Sending…')
-                : recover
-                  ? text('发送管理链接', 'Send link')
-                  : text('发送确认信', 'Send confirmation')
+                : waiting
+                  ? countdown
+                  : recover
+                    ? text('发送管理链接', 'Send link')
+                    : text('发送确认信', 'Send confirmation')
             }}
             →
           </button>

@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import queue, readers
+from . import public_mail, queue, readers
 from .db import serial
 from .resend import Resend
 
@@ -132,6 +132,8 @@ class Operation(BaseModel):
 def operate(request: Request, issue_id: int, body: Operation):
     store = request.app.state.store
     action = body.action
+    if public_mail.enabled(store) and action not in {"test", "reconcile"}:
+        raise HTTPException(403, "demo_no_broadcast")
     try:
         if action == "start":
             return {"count": queue.start(store, issue_id)}

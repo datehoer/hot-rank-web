@@ -1,4 +1,4 @@
-"""Invite-only test memberships. Mail preferences never change Stripe state."""
+"""Email-confirmed test memberships. Mail preferences never change Stripe state."""
 
 import json
 import re

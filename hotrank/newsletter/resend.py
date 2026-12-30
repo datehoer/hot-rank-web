@@ -29,9 +29,12 @@ def private_value(path: Path) -> str:
 
 def address(value: str) -> str:
     try:
-        return validate_email(value, check_deliverability=False, allow_smtputf8=False).normalized
+        result = validate_email(value, check_deliverability=False, allow_smtputf8=False)
     except EmailNotValidError:
         raise ValueError("invalid_address") from None
+    if not result.ascii_email:
+        raise ValueError("invalid_address")
+    return result.ascii_email
 
 
 def reference(mid: str) -> str:
@@ -144,6 +147,8 @@ class _Client:
 
 class Resend(_Client):
     """Single-recipient adapter for an explicitly authorized pilot."""
+
+    public = False
 
     def __init__(self, key: str, recipient: str, *, transport=None):
         super().__init__(key, transport=transport)

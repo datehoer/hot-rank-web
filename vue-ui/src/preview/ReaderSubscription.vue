@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useReaderText } from './readerText'
 import {
+  pilot,
   pressRequest,
   useIssueText,
   usePreferenceText,
@@ -207,7 +208,15 @@ function change(action: typeof current.value) {
     </section>
     <section v-else-if="confirmed" class="account" role="status">
       <h1 class="headline">{{ text('已确认订阅', 'Subscription confirmed') }}</h1>
-      <p>
+      <p v-if="pilot">
+        {{
+          text(
+            '首次订阅可收到一期符合偏好的样刊。重复订阅不会重发样刊。进入「管理订阅」即可体验 Stripe 测试付款。',
+            'New readers can get one sample issue matching their preferences. Resubscribing won’t send another copy. Open Manage subscription to try Stripe test checkout.',
+          )
+        }}
+      </p>
+      <p v-else>
         {{
           text(
             '我们会安排最近一期符合偏好的刊物。若暂无匹配刊物，将从下一期开始。',
@@ -423,15 +432,25 @@ function change(action: typeof current.value) {
       <p class="accent">{{ info.email }}</p>
       <template v-if="page === 'confirm'">
         <h1 class="headline">{{ text('确认订阅全球早晚刊', 'Confirm your subscription') }}</h1>
-        <p>{{ description(info) }}</p>
-        <p class="caption">
+        <p v-if="pilot" class="caption">
           {{
             text(
-              '点击下方按钮后才会开始接收刊物。',
-              'You’ll only receive editions after confirming below.',
+              '确认后，首次订阅可收到一期样刊。体验期间不会每天发刊，也不会实际扣款。',
+              'Confirm to receive one sample issue as a new reader. No daily delivery or real charges during the demo.',
             )
           }}
         </p>
+        <template v-else>
+          <p>{{ description(info) }}</p>
+          <p class="caption">
+            {{
+              text(
+                '点击下方按钮后才会开始接收刊物。',
+                'You’ll only receive editions after confirming below.',
+              )
+            }}
+          </p>
+        </template>
         <button class="primary" :disabled="busy" data-action="confirm" @click="confirm">
           {{ text('确认订阅', 'Confirm subscription') }} →
         </button>

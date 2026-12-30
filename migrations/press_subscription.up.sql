@@ -57,6 +57,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS broadcast_recipient ON deliveries(broadcast_id
 ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS resend_contact text;
 CREATE UNIQUE INDEX IF NOT EXISTS resend_contact_idx ON subscribers(resend_contact) WHERE resend_contact IS NOT NULL;
 
+-- Notices do not count as issue deliveries. Track only the provider reference
+-- and subscriber ID, never an address or a plaintext management link.
+CREATE TABLE IF NOT EXISTS demo_notices (
+ resend_id text PRIMARY KEY, subscriber_id bigint NOT NULL REFERENCES subscribers,
+ created_at timestamptz NOT NULL, next_check timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS demo_notices_due ON demo_notices(next_check);
+ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS demo_next_check timestamptz;
+CREATE INDEX IF NOT EXISTS demo_send_budget ON events(created_at) WHERE action='pilot_send';
+
 -- Test billing has an independent lifecycle. No record means a free reader.
 CREATE TABLE IF NOT EXISTS stripe_test_memberships (
  subscriber_id bigint PRIMARY KEY REFERENCES subscribers,

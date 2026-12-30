@@ -146,8 +146,8 @@ onBeforeUnmount(() => {
     <p class="caption">
       {{
         text(
-          'Stripe 测试不扣款。暂停或退订邮件不影响会员续订。',
-          'Stripe test mode only. No real charges. Pausing or stopping emails won’t change renewal.',
+          'Stripe 测试不扣款。请只用测试卡，勿填写真实支付资料。暂停或退订邮件不影响会员续订。',
+          'No real charges in Stripe test mode. Use a test card and fictional payment details. Pausing or stopping emails won’t change renewal.',
         )
       }}
     </p>

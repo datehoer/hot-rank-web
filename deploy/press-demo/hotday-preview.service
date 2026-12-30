@@ -14,6 +14,7 @@ LoadCredential=resend:/etc/hotday-preview/resend.key
 LoadCredential=recipient:/etc/hotday-preview/demo-recipient
 LoadCredential=admin:/etc/hotday-preview/demo-admin.key
 Environment=LANG=C.UTF-8
+Environment=HOTDAY_DEMO_PUBLIC_MAIL=1
 ExecStart=/opt/hotday-preview/venv/bin/python -B -E -s -m hotrank.newsletter.demo
 Restart=on-failure
 RestartSec=6
