@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import json
 import re
 from time import perf_counter
 
+import aiohttp
 import json_repair
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -11,7 +13,13 @@ from hotrank.agent.tools import window_shadow
 from hotrank.agent.tools.rank_query import fetch_rankings, use_half_search
 from hotrank.agent.source_config import get_allowed_query_sources
 from hotrank.schemas import AgentMessage
-from hotrank.model_client import ModelHTTPError, collect_model_text, embedding_with_model
+from hotrank.model_client import (
+    AGENT_SEARCH_MODEL,
+    ModelHTTPError,
+    ModelStreamError,
+    collect_model_text,
+    embedding_with_model,
+)
 from hotrank.schemas import ToolResult, ToolError, ToolMeta
 
 
@@ -30,6 +38,21 @@ def asks_about_todays_trends(question: str) -> bool:
         and re.search(r"今天|今日|\btoday\b", question, re.I)
         and re.search(r"平台|热榜|热搜|话题|\b(?:platforms?|trending)\b", question, re.I)
     )
+
+
+def _focus_trends(question: str, rows: list[dict]) -> list[dict]:
+    """Prefer direct topic hits over loosely related vector matches when plentiful."""
+    topic = re.search(
+        r"(?:哪些|什么|关于|有关)([\w· -]{2,30}?)(?:相关)?的?(?:话题|热点|热搜|新闻)[？?。！!\s]*$",
+        question,
+    )
+    if not topic:
+        return rows
+    term = topic[1].strip().casefold()
+    direct = [row for row in rows if term in str(row.get("title", "")).casefold()]
+    if len(direct) >= 3 and len({row.get("source") for row in direct}) >= 2:
+        return direct
+    return rows
 
 
 def build_rank_result_cache_key(
@@ -84,9 +107,12 @@ async def get_rank_data(pg_pool, message: AgentMessage):
             )
         )
     if asks_about_todays_trends(original_content):
-        return await search_rank_data(
-            pg_pool, original_content, 24, platform, True, allowed_sources=allowed_sources,
+        result = await search_rank_data(
+            pg_pool, original_content, 24, platform, True, top_k=16, allowed_sources=allowed_sources,
         )
+        if result.ok and result.data:
+            result.data = _focus_trends(original_content, result.data)
+        return result
     prompt = f"""
             你是热点数据库的检索参数规划器，不是百科问答助手。
 
@@ -122,9 +148,13 @@ async def get_rank_data(pg_pool, message: AgentMessage):
         "user": prompt
     }
     try:
-        model_content = await collect_model_text(messages, response_format)
+        model_content = await asyncio.wait_for(
+            collect_model_text(messages, response_format, model_name=AGENT_SEARCH_MODEL),
+            timeout=10,
+        )
         plan = SearchPlan.model_validate(json_repair.loads(model_content))
-    except (ModelHTTPError, ValidationError, ValueError, TypeError):
+    except (ModelHTTPError, ModelStreamError, aiohttp.ClientError, TimeoutError,
+            ValidationError, ValueError, TypeError):
         plan = SearchPlan(
             search_query=original_content,
             hours=72,
