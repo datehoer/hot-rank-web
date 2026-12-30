@@ -7,6 +7,7 @@ from hotrank.newsletter.__main__ import background
 from hotrank.newsletter.app import create_app, mount_reader
 from hotrank.newsletter.sandbox import free_port
 
+from .test_billing import Sandbox
 from .test_browser import action
 
 
@@ -14,7 +15,7 @@ from .test_browser import action
 def test_public_mail_controls(store, recover):
     port = free_port()
     store.base = base = f"http://127.0.0.1:{port}"
-    app = create_app(store)
+    app = create_app(store, stripe_test=Sandbox().gateway)
     mount_reader(app, pilot=True)
     endpoint = "request-management" if recover else "subscribe"
     address = "reader+one@example.org"
@@ -55,15 +56,17 @@ def test_public_mail_controls(store, recover):
                 page.add_init_script("localStorage.setItem('hotday-review-locale', 'en')")
             page.goto(base + "/#live/" + ("manage" if recover else "subscribe"))
             email = page.locator("#reader-email")
+            if not recover:
+                expect(action(page, "choose-sample")).to_be_visible()
+                expect(email).to_have_count(0)
+                action(page, "choose-sample").click()
             verify = page.locator("#mail-answer")
             submit = action(page, endpoint)
             resend = action(page, "resend")
             email.fill(address)
             form = page.locator(".signup form")
             expect(form).not_to_contain_text("invited" if recover else "测试邮箱")
-            if not recover:
-                expect(form).to_contain_text("不会实际扣款")
-                page.locator('input[value="brief"]').check()
+            expect(form.locator('input[name="format"], input[name="slot"], #weekdays')).to_have_count(0)
             expect(verify).to_have_count(0)
             submit.click()
             expect(resend).to_be_disabled()
@@ -85,7 +88,8 @@ def test_public_mail_controls(store, recover):
             expect(resend).to_be_disabled()
             assert sent[3]["challenge_id"] == "b" and sent[3]["challenge_answer"] == "11"
             if not recover:
-                assert sent[3]["correction"] == "one" and sent[3]["format"] == "brief"
+                assert sent[3]["correction"] == "one"
+                assert all(request["plan"] == "sample" for request in sent)
             action(page, "correct").click()
             expect(submit).to_be_disabled()
             email.fill("reader+two@example.org")

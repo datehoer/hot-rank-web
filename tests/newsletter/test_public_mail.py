@@ -166,7 +166,9 @@ def test_distinct_readers_keep_separate_stripe_and_mail_history(public, store):
         len(sent) == 5
     )  # New confirmation only, no second sample even for another slot.
     assert post(client, "billing/status", token=again)["trial_days"] == 0
-    assert post(client, "billing/status", token=other)["trial_days"] == 7
+    assert post(client, "billing/status", token=other)["trial_days"] == 0
+    assert post(client, "billing/status", token=again)["tier"] == "pro"
+    assert post(client, "billing/status", token=other)["tier"] == "free"
     assert a not in str(stripe.calls) and b not in str(stripe.calls)
     for action in ["start", "drain", "manual"]:
         res = client.post(

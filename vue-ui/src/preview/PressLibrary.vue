@@ -110,7 +110,7 @@ const unavailable = computed(() => {
           class="accent"
           href="#live/subscribe"
           @click="follow($event, '/subscribe')"
-          >{{ text('邮件订阅', 'Subscribe') }}</a
+          >{{ text('订阅方案', 'Subscribe') }}</a
         >
       </nav>
     </header>
@@ -141,7 +141,7 @@ const unavailable = computed(() => {
         data-action="subscribe"
         @click="emit('navigate', '/subscribe')"
       >
-        {{ text('邮件订阅', 'Subscribe') }}
+        {{ text('订阅方案', 'Subscribe') }}
       </button>
     </section>
     <section v-else-if="archive && resource.status === 'ready'" class="archive">
@@ -218,7 +218,7 @@ const unavailable = computed(() => {
             class="primary"
             href="#live/subscribe"
             @click="follow($event, '/subscribe')"
-            >{{ text('邮件订阅', 'Subscribe') }} →</a
+            >{{ text('订阅方案', 'Subscribe') }} →</a
           >
           <a
             v-else
@@ -263,7 +263,7 @@ const unavailable = computed(() => {
           {{ text('北京时间', 'UTC+8') }}</span
         >
         <a class="accent" href="#live/subscribe" @click="follow($event, '/subscribe')">{{
-          text('订阅全球早晚刊 →', 'Subscribe to daily editions →')
+          text('查看订阅方案 →', 'View plans →')
         }}</a>
       </footer>
     </article>

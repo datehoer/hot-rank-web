@@ -92,7 +92,7 @@ def mount_reader(app, *, enabled=True, snapshot=False, pilot=False):
     if enabled:
         html = html.replace("<html ", '<html data-newsletter="on" ', 1)
 
-    if pilot:
+    if pilot or (enabled and app.state.billing_enabled):
         html = html.replace("<html ", '<html data-pilot="on" ', 1)
 
     @app.get("/")

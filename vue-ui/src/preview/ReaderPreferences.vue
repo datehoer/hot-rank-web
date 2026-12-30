@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useReaderText } from './readerText'
-import { usePreferenceText, type Preferences } from './newsletter'
+import { pilot, usePreferenceText, type Preferences } from './newsletter'
 
 const prefs = defineModel<Preferences>({ required: true })
 const { text } = useReaderText()
@@ -15,10 +15,10 @@ const formats = ['light', 'full', 'brief'] as const
     <div class="options-row">
       <label v-for="slot in slots" :key="slot">
         <input v-model="prefs.slot" type="radio" name="slot" :value="slot" />
-        {{ delivery(slot) }}
+        {{ pilot && slot === 'both' ? text('最新一期', 'Latest') : delivery(slot) }}
       </label>
     </div>
-    <label class="days">
+    <label v-if="!pilot" class="days">
       <input v-model="prefs.weekdays" id="weekdays" type="checkbox" />
       {{ text('仅工作日接收（北京时间周一至周五）', 'Weekdays only (Mon–Fri, Beijing time)') }}
     </label>

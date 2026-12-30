@@ -170,8 +170,9 @@ def test_checkout_requires_management_and_one_server_price(api, inbox, sandbox, 
     ):
         post(api, "billing/checkout", 422, token=manage, **invalid)
     view = post(api, "billing/status", token=manage)
-    assert view["tier"] == "free" and view["trial_days"] == 7
+    assert view["tier"] == "free" and view["trial_days"] == 0
     assert view["prices"] == {"month": 299, "year": 2999}
+    assert api.get(API + "billing/plans").json() == {"prices": view["prices"], "currency": "usd"}
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(
             pool.map(lambda _: post(api, "billing/checkout", token=manage, plan="year"), range(2))
@@ -180,10 +181,13 @@ def test_checkout_requires_management_and_one_server_price(api, inbox, sandbox, 
     assert len(sandbox.checkouts) == 1 and sum(path == SESSIONS for path, *_ in sandbox.calls) == 1
     assert sandbox.form["line_items[0][price]"] == "price_year"
     assert sandbox.form["adaptive_pricing[enabled]"] == "false"
-    assert sandbox.form["subscription_data[trial_period_days]"] == "7"
+    assert "subscription_data[trial_period_days]" not in sandbox.form
     assert EMAIL not in str(sandbox.calls) and manage not in str(sandbox.calls)
     post(api, "billing/checkout", 409, token=manage, plan="month")
-    assert api.get(API + "billing/return").is_success
+    for url, marker in (("success_url", "success"), ("cancel_url", "cancel")):
+        res = api.get(sandbox.form[url], follow_redirects=False)
+        assert res.status_code == 303
+        assert res.headers["location"] == "/#live/checkout/" + marker
     status = post(api, "billing/status", token=manage)
     assert status["tier"] == "free" and status["pending"] == "year"
     assert post(api, "billing/abandon", token=manage)["pending"] is None
@@ -245,6 +249,7 @@ def test_billing_and_mail_are_independent(api, inbox, sandbox):
     manage = start(api, inbox)
     post(api, "billing/checkout", token=manage, plan="month")
     sandbox.complete()
+    assert post(api, "billing/status", token=manage)["tier"] == "pro"
     assert post(api, "manage", token=manage, action="pause")["billing_enabled"]
     state = post(api, "billing/status", token=manage)
     assert state["tier"] == "pro" and state["plan"] == "month" and not state["pending"]

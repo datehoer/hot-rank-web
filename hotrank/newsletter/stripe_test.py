@@ -14,7 +14,6 @@ import httpx
 PROJECT = "hotday-demo"
 VERSION = "2025-06-30.basil"
 PRICES = {"month": 299, "year": 2999}
-TRIAL_DAYS = 7
 SESSIONS = "/v1/checkout/sessions"
 SUBSCRIPTIONS = "/v1/subscriptions"
 EVENTS = (

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useReaderText } from './readerText'
 import {
   pilot,
@@ -12,11 +12,16 @@ import {
   type Resource,
   type SubscriptionPage,
 } from './newsletter'
+import { openCheckout, paidPlan, useOffers, type Offer } from './checkout'
 import SubscriptionForm from './SubscriptionForm.vue'
 import ReaderPreferences from './ReaderPreferences.vue'
 import ReaderBilling from './ReaderBilling.vue'
+import TestCard from './TestCard.vue'
 
 interface Reader extends Preferences {
+  plan?: Offer
+  sample_claimed?: boolean
+  sample_queued?: boolean
   email: string
   status: 'active' | 'paused' | 'unsubscribed'
   paused_until: string | null
@@ -29,6 +34,8 @@ interface Reader extends Preferences {
   billing_only?: boolean
 }
 interface Inspection extends Preferences {
+  sample_claimed?: boolean
+  plan?: Offer
   email: string
   billing_enabled?: boolean
   issue_id?: number
@@ -51,6 +58,11 @@ const field = ref<HTMLElement>()
 const info = ref<Inspection>()
 const reader = ref<Reader>()
 const confirmed = ref('')
+const entitled = ref(false)
+const showSettings = computed(() => !pilot || entitled.value)
+const { name, load, prices, unavailable } = useOffers()
+const sampleQueued = ref<boolean>()
+const paid = computed(() => paidPlan(info.value?.plan))
 const unsubscribed = ref(false)
 const removing = ref(false)
 const prefs = ref<Preferences>({ slot: 'both', format: 'light', weekdays: false })
@@ -65,9 +77,13 @@ const initial = computed(
 const heading = computed(
   () =>
     ({
-      subscribe: text('邮件订阅', 'Subscribe'),
-      confirm: text('确认订阅', 'Confirmation'),
-      manage: text('管理订阅', 'Manage subscription'),
+      subscribe: pilot ? text('订阅方案', 'Plans') : text('邮件订阅', 'Subscribe'),
+      confirm: pilot ? text('验证邮箱', 'Verify email') : text('确认订阅', 'Confirmation'),
+      manage: entitled.value
+        ? text('会员中心', 'Member account')
+        : pilot && props.token
+          ? text('我的订阅', 'Subscription')
+          : text('管理订阅', 'Manage subscription'),
       unsubscribe: text('退订', 'Unsubscribe'),
       feedback: text('本期评价', 'Issue feedback'),
     })[props.page],
@@ -77,20 +93,29 @@ const options = computed(() => [
   text('一般', 'Neutral'),
   text('没有帮助', 'Not helpful'),
 ])
-const current = ref<'view' | 'preferences' | 'pause' | 'resume' | 'unsubscribe'>('view')
+const current = ref<
+  'view' | 'sample' | 'free_sample' | 'preferences' | 'pause' | 'resume' | 'unsubscribe'
+>('view')
 const feedbackError = computed(() =>
-  message(
-    current.value === 'pause'
-      ? text('请填写未来的恢复日期。', 'Choose a future date to resume.')
-      : text('请检查填写的内容。', 'Check your details and try again.'),
-  ),
+  error.value === 403
+    ? text('会员状态已变化，请刷新后重试。', 'Your membership has changed. Refresh to try again.')
+    : error.value === 429 && (current.value === 'sample' || current.value === 'free_sample')
+      ? text(
+          '今日样刊发送额度已用完，请稍后再试。',
+          'The daily sample limit was reached. Try again later.',
+        )
+      : message(
+          current.value === 'pause'
+            ? text('请填写未来的恢复日期。', 'Choose a future date to resume.')
+            : text('请检查填写的内容。', 'Check your details and try again.'),
+        ),
 )
 const paused = computed(() => reader.value?.status === 'paused')
 
 async function control(action: typeof current.value) {
   current.value = action
   const fields =
-    action === 'preferences'
+    action === 'preferences' || action === 'sample'
       ? prefs.value
       : action === 'pause' && duration.value === 'custom'
         ? { until: until.value }
@@ -98,7 +123,7 @@ async function control(action: typeof current.value) {
           ? { days: Number(duration.value) }
           : {}
   const data = await pressRequest<Reader>('manage', { token: props.token, action, ...fields })
-  reader.value = data
+  reader.value = { ...data, plan: data.plan ?? reader.value?.plan }
   prefs.value = { slot: data.slot, format: data.format, weekdays: data.weekdays }
   unsubscribed.value = data.status === 'unsubscribed' && !data.billing_only
 }
@@ -110,23 +135,48 @@ function inspect() {
       token: props.token,
       purpose: props.page,
     })
+    if (paid.value) void load()
     comment.value = info.value.comment ?? ''
     rating.value =
       info.value.rating ?? (/^[123]$/.test(props.selection) ? Number(props.selection) : undefined)
   })
 }
+function restore(event: PageTransitionEvent) {
+  if (event.persisted && props.page === 'confirm' && location.hash.startsWith('#live/manage/'))
+    emit('manage')
+}
+onBeforeUnmount(() => window.removeEventListener('pageshow', restore))
 onMounted(() => {
+  window.addEventListener('pageshow', restore)
   root.value?.focus({ preventScroll: true })
   if (!initial.value) inspect()
 })
 
 function confirm() {
   void run(async () => {
-    const result = await pressRequest<{ manage: string }>('confirm', { token: props.token })
+    const result = await pressRequest<{ manage: string; plan?: Offer; sample_queued?: boolean }>(
+      'confirm',
+      { token: props.token },
+    )
+    if (!root.value?.isConnected || location.hash !== '#live/confirm/' + props.token) return
+    const path = '#live/manage/' + result.manage
+    history.replaceState(history.state, '', path)
+    if (paidPlan(result.plan)) {
+      try {
+        await openCheckout(
+          result.manage,
+          result.plan,
+          () => !!root.value?.isConnected && location.hash === path,
+        )
+      } catch {
+        // This confirmation is spent. Check the saved order, including any
+        // existing membership, instead of submitting the link a second time.
+        if (root.value?.isConnected && location.hash === path) emit('manage')
+      }
+      return
+    }
+    sampleQueued.value = result.sample_queued
     confirmed.value = result.manage
-    // The one-use confirmation link is spent. Reloading should show server state.
-    if (root.value?.isConnected && location.hash === '#live/confirm/' + props.token)
-      history.replaceState(history.state, '', '#live/manage/' + result.manage)
   })
 }
 function stop() {
@@ -150,6 +200,7 @@ function change(action: typeof current.value) {
   void run(async () => {
     await control(action)
     await nextTick()
+    if (pilot) return
     field.value?.focus({ preventScroll: true })
     field.value?.scrollIntoView({ block: 'nearest' })
   })
@@ -174,7 +225,17 @@ function change(action: typeof current.value) {
       </h2>
       <nav class="row caption">
         <button @click="emit('navigate', '/read')">{{ text('最新一期', 'Latest issue') }}</button>
-        <button @click="emit('navigate', '/archive')">{{ text('历史刊物', 'Archive') }}</button>
+        <button
+          v-if="pilot && page === 'subscribe'"
+          class="accent"
+          data-action="existing-member"
+          @click="emit('navigate', '/manage')"
+        >
+          {{ text('管理订阅', 'Manage') }}
+        </button>
+        <button v-else @click="emit('navigate', '/archive')">
+          {{ text('历史刊物', 'Archive') }}
+        </button>
       </nav>
     </header>
     <SubscriptionForm
@@ -185,7 +246,7 @@ function change(action: typeof current.value) {
       @retry="emit('retry')"
     />
     <section v-else-if="unsubscribed" class="account" role="status">
-      <h1 class="headline">{{ text('已退订全球早晚刊', 'You’re unsubscribed') }}</h1>
+      <h1 class="headline">{{ text('已退订早晚刊邮件', 'You’re unsubscribed') }}</h1>
       <p>
         {{
           text(
@@ -206,17 +267,39 @@ function change(action: typeof current.value) {
         {{ text('获取链接管理 Pro 测试会员', 'Get a link to manage your Pro test membership') }}
       </button>
     </section>
-    <section v-else-if="confirmed" class="account" role="status">
-      <h1 class="headline">{{ text('已确认订阅', 'Subscription confirmed') }}</h1>
-      <p v-if="pilot">
+    <section v-else-if="confirmed && pilot" class="account" role="status">
+      <h1 class="headline">
         {{
-          text(
-            '首次订阅可收到一期符合偏好的样刊。重复订阅不会重发样刊。进入「管理订阅」即可体验 Stripe 测试付款。',
-            'New readers can get one sample issue matching their preferences. Resubscribing won’t send another copy. Open Manage subscription to try Stripe test checkout.',
-          )
+          sampleQueued
+            ? text('样刊已安排发送', 'Your sample is queued')
+            : text('邮箱已确认', 'Email verified')
+        }}
+      </h1>
+      <p>
+        {{
+          sampleQueued
+            ? text(
+                '请留意收件箱。每个邮箱限领一期，不会自动续订。',
+                'Check your inbox for your one sample. There is no automatic renewal.',
+              )
+            : text(
+                '本次未安排新的样刊。每个邮箱限领一期，你可以直接在线阅读。',
+                'No new copy was scheduled. Each address can receive one issue. Read online anytime.',
+              )
         }}
       </p>
-      <p v-else>
+      <div class="row">
+        <button class="primary" data-action="read-sample" @click="emit('navigate', '/read')">
+          {{ text('阅读最新一期 →', 'Read latest →') }}
+        </button>
+        <button class="accent" @click="emit('manage')">
+          {{ text('查看订阅状态', 'View subscription status') }}
+        </button>
+      </div>
+    </section>
+    <section v-else-if="confirmed" class="account" role="status">
+      <h1 class="headline">{{ text('已确认订阅', 'Subscription confirmed') }}</h1>
+      <p>
         {{
           text(
             '我们会安排最近一期符合偏好的刊物。若暂无匹配刊物，将从下一期开始。',
@@ -267,122 +350,212 @@ function change(action: typeof current.value) {
     </section>
     <section v-else-if="reader?.billing_only && reader.billing_enabled === true" class="account">
       <h1 class="title">{{ reader.email }}</h1>
-      <p>{{ text('已退订全球早晚刊', 'You’re unsubscribed from HotDay emails') }}</p>
+      <p>{{ text('已退订早晚刊邮件', 'You’re unsubscribed from HotDay emails') }}</p>
       <button class="accent" data-action="resubscribe" @click="emit('navigate', '/subscribe')">
         {{ text('重新订阅邮件 →', 'Subscribe to emails again →') }}
       </button>
       <ReaderBilling :key="token" :token="token" billing-only />
     </section>
-    <div v-else-if="reader" class="management" :aria-busy="busy">
+    <div v-else-if="reader" class="management" :class="{ gate: !showSettings }" :aria-busy="busy">
       <section class="record">
-        <p class="accent" ref="field" tabindex="-1" role="status">
-          {{
-            reader.suppressed
-              ? text('投递已停止', 'Delivery stopped')
-              : paused
-                ? text('已暂停', 'Paused')
-                : text('订阅中', 'Active')
-          }}
-          <span v-if="current === 'preferences' && !busy && error === null">
-            · {{ text('偏好已保存', 'Preferences saved') }}</span
-          >
-        </p>
-        <h1>{{ reader.email }}</h1>
-        <p>{{ description(reader) }}</p>
-        <p class="caption" v-if="paused">
-          {{
-            reader.paused_until
-              ? text('恢复时间（北京时间）', 'Resumes (Beijing time)') +
-                ' · ' +
-                date(reader.paused_until, true)
-              : text('等待手动恢复', 'Paused until you resume')
-          }}
-        </p>
-        <p v-if="reader.suppressed" class="caption">
-          {{
-            text(
-              '此邮箱曾退信或投诉，现已停止投递。',
-              'Sending has stopped following a bounce or complaint.',
-            )
-          }}
-        </p>
-        <dl>
-          <dt>{{ text('首次订阅', 'First subscribed') }}</dt>
-          <dd>{{ date(reader.confirmed_at) }}</dd>
-          <dt>{{ text('最近收刊', 'Last received') }}</dt>
-          <dd>{{ reader.last_issue ? '№ ' + reader.last_issue : '—' }}</dd>
-          <dt>{{ text('发送服务已受理', 'Accepted by sender') }}</dt>
-          <dd>{{ reader.submitted }}</dd>
-          <dt>{{ text('对方服务器已接收', 'Received by mail server') }}</dt>
-          <dd>{{ reader.received }}</dd>
-        </dl>
-        <p class="caption">
-          {{
-            text(
-              '收刊次数按邮箱服务器回执统计，不代表已经阅读。',
-              'Received totals use mail server receipts. They do not track opens.',
-            )
-          }}
-        </p>
-        <ReaderBilling v-if="reader.billing_enabled === true" :key="token" :token="token" />
+        <template v-if="!pilot">
+          <p class="accent" ref="field" tabindex="-1" role="status">
+            {{
+              reader.suppressed
+                ? text('投递已停止', 'Delivery stopped')
+                : paused
+                  ? text('已暂停', 'Paused')
+                  : text('订阅中', 'Active')
+            }}
+            <span v-if="current === 'preferences' && !busy && error === null">
+              · {{ text('偏好已保存', 'Preferences saved') }}</span
+            >
+          </p>
+          <h1>{{ reader.email }}</h1>
+          <p>{{ description(reader) }}</p>
+          <p class="caption" v-if="paused">
+            {{
+              reader.paused_until
+                ? text('恢复时间（北京时间）', 'Resumes (Beijing time)') +
+                  ' · ' +
+                  date(reader.paused_until, true)
+                : text('等待手动恢复', 'Paused until you resume')
+            }}
+          </p>
+          <p v-if="reader.suppressed" class="caption">
+            {{
+              text(
+                '此邮箱曾退信或投诉，现已停止投递。',
+                'Sending has stopped following a bounce or complaint.',
+              )
+            }}
+          </p>
+          <dl>
+            <dt>{{ text('首次订阅', 'First subscribed') }}</dt>
+            <dd>{{ date(reader.confirmed_at) }}</dd>
+            <dt>{{ text('最近收刊', 'Last received') }}</dt>
+            <dd>{{ reader.last_issue ? '№ ' + reader.last_issue : '—' }}</dd>
+            <dt>{{ text('发送服务已受理', 'Accepted by sender') }}</dt>
+            <dd>{{ reader.submitted }}</dd>
+            <dt>{{ text('对方服务器已接收', 'Received by mail server') }}</dt>
+            <dd>{{ reader.received }}</dd>
+          </dl>
+          <p class="caption">
+            {{
+              text(
+                '收刊次数按邮箱服务器回执统计，不代表已经阅读。',
+                'Received totals use mail server receipts. They do not track opens.',
+              )
+            }}
+          </p>
+        </template>
+        <template v-else>
+          <p class="caption identity">{{ reader.email }}</p>
+          <ReaderBilling
+            v-if="reader.billing_enabled"
+            :key="token"
+            :token="token"
+            :plan="reader.plan"
+            :claimed="reader.sample_claimed"
+            :returning="selection"
+            :sending="busy"
+            :can-receive="!reader.suppressed && !paused"
+            @entitled="entitled = $event"
+            @sample="change('free_sample')"
+          />
+          <p v-else>
+            {{
+              text(
+                '会员服务暂不可用，请稍后再试。',
+                'Membership is unavailable right now. Please try again later.',
+              )
+            }}
+          </p>
+          <p v-if="reader.suppressed" role="status">
+            {{ text('此邮箱已停止投递。', 'Delivery is disabled for this address.') }}
+          </p>
+          <p v-if="current === 'free_sample' && !busy" role="status">
+            {{
+              error !== null
+                ? feedbackError
+                : reader.sample_queued
+                  ? text('样刊已安排发送。', 'Your sample is queued.')
+                  : text('未安排新的样刊。', 'No new sample was scheduled.')
+            }}
+          </p>
+        </template>
       </section>
       <section class="controls">
-        <form @submit.prevent="change('preferences')">
-          <fieldset :disabled="busy" class="fields">
-            <ReaderPreferences v-model="prefs" />
-            <button type="submit" class="primary" data-action="preferences">
-              {{ text('保存偏好', 'Save preferences') }}
-            </button>
-            <p v-if="error !== null && current === 'preferences'" role="alert" class="accent">
-              {{ feedbackError }}
-            </p>
-          </fieldset>
-        </form>
-        <form v-if="!reader.suppressed" @submit.prevent="change(paused ? 'resume' : 'pause')">
-          <fieldset :disabled="busy" class="fields">
-            <legend>
+        <template v-if="showSettings">
+          <template v-if="pilot">
+            <h2 class="title">{{ text('收刊偏好', 'Email preferences') }}</h2>
+            <p class="caption delivery-note">
               {{
-                paused ? text('恢复收刊', 'Resume delivery') : text('暂停收刊', 'Pause delivery')
-              }}
-            </legend>
-            <p class="caption">
-              {{
-                text(
-                  '恢复后只接收新刊，暂停期间的刊物可以在历史刊物中阅读。',
-                  'Only new issues will arrive after resuming. Find missed editions in the archive.',
-                )
+                reader.sample_claimed
+                  ? text(
+                      '这个邮箱已领取过样刊。可保存偏好，Demo 不会再次发刊。',
+                      'Sample already claimed. You can save preferences, but the demo will not send another copy.',
+                    )
+                  : text(
+                      'Demo 只寄一期样刊。选择刊次和邮件格式后，点下方按钮领取。',
+                      'Choose the edition and email format for your one demo issue, then request your sample below.',
+                    )
               }}
             </p>
-            <div class="row">
-              <template v-if="!paused">
-                <select
-                  v-model="duration"
-                  name="duration"
-                  :aria-label="text('暂停期限', 'Pause duration')"
+          </template>
+          <form @submit.prevent="change('preferences')">
+            <fieldset :disabled="busy" class="fields">
+              <ReaderPreferences v-model="prefs" />
+              <div class="row">
+                <button
+                  v-if="pilot && !reader.sample_claimed && !paused && !reader.suppressed"
+                  type="button"
+                  class="primary"
+                  data-action="claim-sample"
+                  @click="change('sample')"
                 >
-                  <option value="7">{{ text('7 天', '7 days') }}</option>
-                  <option value="30">{{ text('30 天', '30 days') }}</option>
-                  <option value="custom">{{ text('指定恢复日期', 'Pick a date') }}</option>
-                  <option value="manual">{{ text('直到手动恢复', 'Until I resume') }}</option>
-                </select>
-                <label v-if="duration === 'custom'" class="caption"
-                  >{{ text('北京时间零点恢复', 'Resume at midnight in Beijing') }}
-                  <input v-model="until" name="until" type="date" required />
-                </label>
-              </template>
-              <button type="submit" class="accent" :data-action="paused ? 'resume' : 'pause'">
-                {{ paused ? text('立即恢复', 'Resume now') : text('确认暂停', 'Pause now') }}
-              </button>
-            </div>
-            <p
-              v-if="error !== null && (current === 'pause' || current === 'resume')"
-              role="alert"
-              class="accent"
-            >
-              {{ feedbackError }}
-            </p>
-          </fieldset>
-        </form>
+                  {{ text('保存并领取样刊 →', 'Save and get sample →') }}
+                </button>
+                <button
+                  type="submit"
+                  :class="!pilot || reader.sample_claimed ? 'primary' : 'accent'"
+                  data-action="preferences"
+                >
+                  {{ text('保存偏好', 'Save preferences') }}
+                </button>
+              </div>
+              <p v-if="pilot && !busy && current === 'preferences' && error === null" role="status">
+                {{ text('偏好已保存。', 'Preferences saved.') }}
+              </p>
+              <p v-if="current === 'sample' && !busy" role="status">
+                {{
+                  error !== null
+                    ? feedbackError
+                    : reader.sample_queued
+                      ? text(
+                          '样刊已安排发送，请留意收件箱。',
+                          'Your sample is queued. Check your inbox.',
+                        )
+                      : text(
+                          '未安排新的样刊，请检查是否已有样刊或更换刊次。',
+                          'No new sample was scheduled. Check for an earlier copy or try another edition.',
+                        )
+                }}
+              </p>
+              <p v-if="error !== null && current === 'preferences'" role="alert" class="accent">
+                {{ feedbackError }}
+              </p>
+            </fieldset>
+          </form>
+          <form
+            v-if="!reader.suppressed && (!pilot || paused)"
+            @submit.prevent="change(paused ? 'resume' : 'pause')"
+          >
+            <fieldset :disabled="busy" class="fields">
+              <legend>
+                {{
+                  paused ? text('恢复收刊', 'Resume delivery') : text('暂停收刊', 'Pause delivery')
+                }}
+              </legend>
+              <p v-if="!pilot" class="caption">
+                {{
+                  text(
+                    '恢复后只接收新刊，暂停期间的刊物可以在历史刊物中阅读。',
+                    'Only new issues will arrive after resuming. Find missed editions in the archive.',
+                  )
+                }}
+              </p>
+              <div class="row">
+                <template v-if="!paused">
+                  <select
+                    v-model="duration"
+                    name="duration"
+                    :aria-label="text('暂停期限', 'Pause duration')"
+                  >
+                    <option value="7">{{ text('7 天', '7 days') }}</option>
+                    <option value="30">{{ text('30 天', '30 days') }}</option>
+                    <option value="custom">{{ text('指定恢复日期', 'Pick a date') }}</option>
+                    <option value="manual">{{ text('直到手动恢复', 'Until I resume') }}</option>
+                  </select>
+                  <label v-if="duration === 'custom'" class="caption"
+                    >{{ text('北京时间零点恢复', 'Resume at midnight in Beijing') }}
+                    <input v-model="until" name="until" type="date" required />
+                  </label>
+                </template>
+                <button type="submit" class="accent" :data-action="paused ? 'resume' : 'pause'">
+                  {{ paused ? text('立即恢复', 'Resume now') : text('确认暂停', 'Pause now') }}
+                </button>
+              </div>
+              <p
+                v-if="error !== null && (current === 'pause' || current === 'resume')"
+                role="alert"
+                class="accent"
+              >
+                {{ feedbackError }}
+              </p>
+            </fieldset>
+          </form>
+        </template>
         <div class="cancel">
           <button
             v-if="!removing"
@@ -431,29 +604,70 @@ function change(action: typeof current.value) {
     <section v-else-if="info" class="account" :aria-busy="busy">
       <p class="accent">{{ info.email }}</p>
       <template v-if="page === 'confirm'">
-        <h1 class="headline">{{ text('确认订阅全球早晚刊', 'Confirm your subscription') }}</h1>
-        <p v-if="pilot" class="caption">
-          {{
-            text(
-              '确认后，首次订阅可收到一期样刊。体验期间不会每天发刊，也不会实际扣款。',
-              'Confirm to receive one sample issue as a new reader. No daily delivery or real charges during the demo.',
-            )
-          }}
-        </p>
-        <template v-else>
-          <p>{{ description(info) }}</p>
-          <p class="caption">
+        <template v-if="paid && info.plan">
+          <h1 class="headline">{{ name(info.plan) }}</h1>
+          <p>
             {{
               text(
-                '点击下方按钮后才会开始接收刊物。',
-                'You’ll only receive editions after confirming below.',
+                '验证此邮箱并使用 Stripe 测试卡付款。之后按所选周期模拟续订，不会实际扣款。',
+                'Verify this address and pay with a Stripe test card. Renewals are simulated. No real charges.',
               )
             }}
           </p>
+          <TestCard :claimed="info.sample_claimed" />
+          <p v-if="unavailable" role="alert">
+            {{ text('暂时无法核对价格。', 'Cannot verify the price.') }}
+            <button class="accent" @click="load">{{ text('重试', 'Retry') }}</button>
+          </p>
+          <button
+            class="primary"
+            :disabled="busy || !prices"
+            data-action="confirm"
+            @click="confirm"
+          >
+            {{
+              busy
+                ? text('正在前往付款…', 'Opening checkout…')
+                : text('验证并前往测试付款 →', 'Verify and go to checkout →')
+            }}
+          </button>
         </template>
-        <button class="primary" :disabled="busy" data-action="confirm" @click="confirm">
-          {{ text('确认订阅', 'Confirm subscription') }} →
-        </button>
+        <template v-else>
+          <h1 class="headline">
+            {{
+              pilot
+                ? text('领取免费样刊', 'Get your free sample')
+                : text('确认订阅全球早晚刊', 'Confirm your subscription')
+            }}
+          </h1>
+          <p v-if="pilot">
+            {{
+              text(
+                '每个邮箱可领取一期，含正文和 PDF 下载链接。无需付款。',
+                'One issue per address with a PDF link. No payment required.',
+              )
+            }}
+          </p>
+          <template v-else>
+            <p>{{ description(info) }}</p>
+            <p class="caption">
+              {{
+                text(
+                  '点击下方按钮后才会开始接收刊物。',
+                  'You’ll only receive editions after confirming below.',
+                )
+              }}
+            </p>
+          </template>
+          <button class="primary" :disabled="busy" data-action="confirm" @click="confirm">
+            {{
+              pilot
+                ? text('确认领取样刊', 'Confirm sample')
+                : text('确认订阅', 'Confirm subscription')
+            }}
+            →
+          </button>
+        </template>
       </template>
       <template v-if="page === 'unsubscribe'">
         <h1 class="headline">{{ text('退订全球早晚刊？', 'Unsubscribe from HotDay?') }}</h1>
@@ -573,6 +787,26 @@ function change(action: typeof current.value) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   gap: clamp(30px, 5vw, 72px);
+}
+.membership .management.gate {
+  display: block;
+  max-width: 820px;
+  margin: 44px auto 0;
+}
+.membership .gate .controls {
+  margin-top: 28px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+.membership .gate .cancel > button {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.membership .identity {
+  margin-bottom: 12px;
+}
+.membership .delivery-note {
+  margin: 8px 0 24px;
 }
 .membership .record [role='status'] {
   scroll-margin-top: calc(var(--header-height) + 24px);

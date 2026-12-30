@@ -22,6 +22,7 @@ import { resolvePressPage, switchPage, type PressPage } from './readerMotion'
 import PressPreview from './PressPreview.vue'
 import PressLibrary from './PressLibrary.vue'
 import ReaderSubscription from './ReaderSubscription.vue'
+import { restoreCheckout } from './checkout'
 import { newsletterEnabled, useIssueText, useLatestIssue } from './newsletter'
 import BoardDetail from './BoardDetail.vue'
 import './edition.css'
@@ -273,6 +274,7 @@ function setRoute(initial = false, home = false) {
   else switchPage(apply, home ? 0 : (history.state?.readerY ?? 0), returning)
 }
 if (browser) {
+  if (newsletterEnabled) restoreCheckout()
   history.scrollRestoration = 'manual'
   setRoute(true)
   window.addEventListener('hashchange', () => setRoute())

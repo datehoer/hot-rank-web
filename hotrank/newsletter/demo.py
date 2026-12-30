@@ -62,7 +62,7 @@ class Pilot(Resend):
             serial(cur)
             now = self.store.now()
             cur.execute(
-                """SELECT s.email,s.status,s.confirmed_at
+                """SELECT s.email,s.status,s.confirmed_at,t.preferences
                    FROM tokens t JOIN subscribers s ON s.id=t.subscriber_id
                    WHERE s.id=%s AND s.suppressed IS NULL AND t.digest=%s AND t.purpose=%s
                    AND t.issue_id IS NULL AND t.used_at IS NULL AND t.expires_at>%s""",
@@ -77,9 +77,10 @@ class Pilot(Resend):
             self._reserve(cur, "notice:" + reference("demo:" + raw))
         page = "manage" if purpose == "billing" else purpose
         url = f"{self.store.base}/#live/{page}/{raw}"
-        rid = channel.send(
-            mail.notice(self.store, channel.recipient, purpose, url, lang)
-        )
+        plan = (row["preferences"] or {}).get("plan")
+        if purpose == "confirm" and not plan:
+            plan = "sample"
+        rid = channel.send(mail.notice(self.store, channel.recipient, purpose, url, lang, plan=plan))
         with self.store.tx() as cur:
             cur.execute(
                 """INSERT INTO demo_notices(resend_id, subscriber_id, created_at, next_check)

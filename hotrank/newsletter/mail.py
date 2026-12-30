@@ -38,7 +38,7 @@ def _personal_link(store, url, purpose):
     return url
 
 
-def notice(store, recipient, purpose, url, lang="zh") -> EmailMessage:
+def notice(store, recipient, purpose, url, lang="zh", *, plan=None) -> EmailMessage:
     if purpose not in ("confirm", "manage", "billing"):
         raise ValueError("invalid_purpose")
     _personal_link(store, url, "manage" if purpose == "billing" else purpose)
@@ -48,6 +48,33 @@ def notice(store, recipient, purpose, url, lang="zh") -> EmailMessage:
             "Your emails stay unsubscribed. Use this private link within 24 hours to manage test renewal."
             if lang == "en" else "邮件仍处于退订状态。请在 24 小时内使用此私人链接管理测试会员续订。"
         )
+    elif plan in ("month", "year"):
+        monthly = plan == "month"
+        if lang == "en":
+            label = "Continue to HotDay Pro · " + ("Monthly" if monthly else "Annual")
+            hint = (
+                "Verify your email within 24 hours to continue to Stripe test checkout. "
+                if purpose == "confirm" else "Open your private link to continue or check your membership. "
+            ) + "Use a test card only. No real charge."
+        else:
+            label = "继续订阅 HotDay Pro · " + ("月付" if monthly else "年付")
+            hint = (
+                "请在 24 小时内确认邮箱，再前往 Stripe 测试结账。"
+                if purpose == "confirm" else "请打开私人链接继续订阅或查看会员状态。"
+            ) + "仅限测试卡，不会实际扣款。请勿分享此链接。"
+    elif plan == "sample":
+        if purpose == "confirm":
+            label = "Confirm your free sample" if lang == "en" else "确认领取免费样刊"
+            hint = (
+                "Verify your email within 24 hours. One free issue per address, no daily emails."
+                if lang == "en" else "请在 24 小时内确认邮箱。每个邮箱限领一期免费样刊，不会每天发刊。"
+            )
+        else:
+            label = "View your free sample" if lang == "en" else "查看免费样刊"
+            hint = (
+                "Open your private link to check your sample. Each email can receive one copy."
+                if lang == "en" else "请打开私人链接查看样刊。每个邮箱限领一期，请勿分享此链接。"
+            )
     elif purpose == "confirm":
         label = "Confirm subscription" if lang == "en" else "确认订阅"
         hint = (
@@ -58,9 +85,9 @@ def notice(store, recipient, purpose, url, lang="zh") -> EmailMessage:
     else:
         label = "Manage subscription" if lang == "en" else "管理订阅"
         hint = (
-            "Change editions, pause delivery or unsubscribe. Keep this link private."
+            "Check your subscription or unsubscribe. Keep this link private."
             if lang == "en"
-            else "可在网页上选择刊次、暂停收刊或退订。请不要分享这条私人链接。"
+            else "可在网页上查看订阅状态或退订。请勿分享这条私人链接。"
         )
     ignore = (
         "If you did not request this, ignore this email."

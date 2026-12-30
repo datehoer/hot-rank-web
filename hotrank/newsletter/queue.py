@@ -90,9 +90,18 @@ def _enqueue(cur, now, issue_id, subscriber_id, kind, reason=""):
     return None
 
 
-def first(cur, store, subscriber_id):
+def _requested_sample(s, sample):
+    # A reader asking for one copy now is independent of the regular schedule.
+    if sample == "free_sample":
+        return dict(s, slot="both", weekdays=False, format="light")
+    if sample == "sample":
+        return dict(s, weekdays=False)
+    return s
+
+
+def first(cur, store, subscriber_id, *, sample=""):
     cur.execute("SELECT * FROM subscribers WHERE id=%s", (subscriber_id,))
-    s = cur.fetchone()
+    s = _requested_sample(cur.fetchone(), sample)
     cur.execute(
         """SELECT id,slot,date,publication,published_at FROM issues WHERE validated AND state='published'
                 AND (slot=%s OR %s='both') AND (NOT %s OR extract(isodow FROM date)<=5)
@@ -102,7 +111,7 @@ def first(cur, store, subscriber_id):
     issue = cur.fetchone()
     now = store.now()
     if issue and not exclusion(s, issue, now, "first"):
-        return _enqueue(cur, now, issue["id"], subscriber_id, "first")
+        return _enqueue(cur, now, issue["id"], subscriber_id, "first", reason=sample)
     return None
 
 
@@ -262,6 +271,17 @@ def run_one(store, *, only=None, issue_id=None):
         if job["subscriber_id"] is not None:
             cur.execute("SELECT * FROM subscribers WHERE id=%s", (job["subscriber_id"],))
             s = cur.fetchone()
+            if job["kind"] == "first":
+                sample = job["reason"]
+                if sample in ("temporary", "operator_retry"):
+                    # A retry changed the delivery reason. Recover the original request.
+                    cur.execute(
+                        "SELECT reason FROM events WHERE delivery_id=%s AND action='first'",
+                        (job["id"],),
+                    )
+                    initial = cur.fetchone()
+                    sample = initial["reason"] if initial else ""
+                s = _requested_sample(s, sample)
             reason = reason or exclusion(s, issue, now, job["kind"])
             if not reason and job["kind"] == "first" and job["created_at"] < s["eligible_since"]:
                 reason = "old_confirmation"

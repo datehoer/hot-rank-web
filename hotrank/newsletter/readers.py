@@ -47,6 +47,7 @@ class Address(BaseModel):
 
 
 class Application(Address):
+    plan: Literal["sample", "month", "year"] | None = None
     slot: Slot = "both"
     format: Format = "light"
     weekdays: StrictBool = False
@@ -63,7 +64,7 @@ class Inspect(Link):
 
 
 class Control(Link):
-    action: Literal["view", "preferences", "pause", "resume", "unsubscribe"]
+    action: Literal["view", "preferences", "pause", "resume", "unsubscribe", "sample", "free_sample"]
     slot: Slot | None = None
     format: Format | None = None
     weekdays: StrictBool | None = None
@@ -162,7 +163,7 @@ def _rate_limit(cur, now, request, email):
         cur.execute("INSERT INTO rate_limits(key,created_at) VALUES (%s,%s)", (key, now))
 
 
-def _deliver_notice(store, sid, email, purpose, raw, lang):
+def _deliver_notice(store, sid, email, purpose, raw, lang, plan=None):
     from . import mail
 
     page = "manage" if purpose == "billing" else purpose
@@ -171,7 +172,7 @@ def _deliver_notice(store, sid, email, purpose, raw, lang):
         if public_mail.enabled(store):
             store.transport.send_notice(sid, purpose, raw, lang)
         else:
-            store.transport.send(mail.notice(store, email, purpose, url, lang))
+            store.transport.send(mail.notice(store, email, purpose, url, lang, plan=plan))
     except (Rejected, OSError, ValueError):
         # Keep SMTP diagnostics (which may contain a recipient) out of the logs.
         with store.tx() as cur:
@@ -183,6 +184,15 @@ def _apply(request, tasks, data: Address):
     if store.transport is None:
         raise HTTPException(503, "mail_not_configured")
     public = public_mail.enabled(store)
+    plan = data.plan if isinstance(data, Application) else None
+    if plan in ("month", "year") and not request.app.state.billing_enabled:
+        raise HTTPException(503, "billing_unavailable")
+    if isinstance(data, Application) and (plan or public or request.app.state.billing_enabled):
+        # The plan is an intention, never proof of membership. Old no-plan
+        # requests retain their edition choice but cannot unlock PDF attachments.
+        data = data.model_copy(
+            update={"slot": "both" if plan else data.slot, "format": "light", "weekdays": False}
+        )
     if public:
         # The offline inbox accepts reserved .test domains. The hosted Demo must not.
         try:
@@ -220,8 +230,8 @@ def _apply(request, tasks, data: Address):
         if row and not row["suppressed"]:
             sid = row["id"]
             if row["status"] in ("active", "paused"):
-                raw = issue_token(cur, store, sid, "manage")
-                tasks.add_task(_deliver_notice, store, sid, data.email, "manage", raw, data.lang)
+                raw = issue_token(cur, store, sid, "manage", preferences={"plan": plan} if plan else None)
+                tasks.add_task(_deliver_notice, store, sid, data.email, "manage", raw, data.lang, plan)
             elif (request.app.state.billing_enabled and row["status"] == "unsubscribed"
                   and not isinstance(data, Application) and _has_membership(cur, sid)):
                 # Only on explicit management recovery. This link cannot restart email.
@@ -230,8 +240,10 @@ def _apply(request, tasks, data: Address):
             elif isinstance(data, Application):
                 # Preferences travel with the exact link confirmed by the recipient.
                 prefs = data.model_dump(include={"slot", "format", "weekdays", "lang"})
+                if plan:
+                    prefs["plan"] = plan
                 raw = issue_token(cur, store, sid, "confirm", preferences=prefs, correction=receipt)
-                tasks.add_task(_deliver_notice, store, sid, data.email, "confirm", raw, data.lang)
+                tasks.add_task(_deliver_notice, store, sid, data.email, "confirm", raw, data.lang, plan)
     return {"request": receipt} if isinstance(data, Application) else {"status": "accepted"}
 
 
@@ -253,6 +265,8 @@ def inspect_link(request: Request, data: Inspect):
         result: dict = {"email": _mask(reader["email"])}
         if data.purpose == "confirm":
             result.update(reader["preferences"])
+            if result.get("plan") in ("month", "year"):
+                result["sample_claimed"] = _sample_claimed(cur, reader["id"])
         if (data.purpose == "unsubscribe" and request.app.state.billing_enabled
                 and _has_membership(cur, reader["id"])):
             result["billing_enabled"] = True
@@ -279,6 +293,11 @@ def confirm(request: Request, tasks: BackgroundTasks, data: Link):
         if public and reader["suppressed"]:
             raise HTTPException(410, "expired_link")
         sid, prefs = reader["id"], reader["preferences"]
+        plan = prefs.get("plan")
+        demo = public or request.app.state.billing_enabled or bool(plan)
+        if demo:
+            # Outstanding Demo links may still carry old weekday preferences.
+            prefs.update(weekdays=False, format="light")
         cur.execute(
             """UPDATE subscribers SET status='active', confirmed_at=COALESCE(confirmed_at,%s),
                        eligible_since=%s, unsubscribed_at=NULL, paused_until=NULL,
@@ -291,12 +310,22 @@ def confirm(request: Request, tasks: BackgroundTasks, data: Link):
             (now, sid),
         )
         _event(cur, now, sid, "resubscribed" if reader["confirmed_at"] else "confirmed")
-        manage = issue_token(cur, store, sid, "manage")
-        # Demo readers get one introductory issue, even after switching editions.
-        first_id = None if public and reader["confirmed_at"] else queue.first(cur, store, sid)
+        manage = issue_token(cur, store, sid, "manage", preferences={"plan": plan} if plan else None)
+        first_id = None
+        if (
+            plan not in ("month", "year")
+            and (not demo or not _sample_claimed(cur, sid))
+            and (not public or store.transport.budget_available(cur, now))
+        ):
+            first_id = queue.first(cur, store, sid, sample="free_sample" if plan == "sample" else "")
     if store.auto_send and first_id:
         tasks.add_task(queue.run_one, store, only=first_id)
-    return {"status": "confirmed", "manage": manage}
+    result = {"status": "confirmed", "manage": manage}
+    if demo:
+        result["sample_queued"] = first_id is not None
+    if plan:
+        result["plan"] = plan
+    return result
 
 
 def _unsubscribe(cur, store, sid, now):
@@ -312,6 +341,23 @@ def _unsubscribe(cur, store, sid, now):
     _event(cur, now, sid, "unsubscribed")
 
 
+def _sample_claimed(cur, sid):
+    cur.execute("SELECT 1 FROM deliveries WHERE subscriber_id=%s AND kind='first' LIMIT 1", (sid,))
+    return bool(cur.fetchone())
+
+
+def _require_pro(cur, sid):
+    # Only Stripe reconciliation can grant access. The newsletter clock may be
+    # frozen, so compare the confirmed period with the real database time.
+    cur.execute(
+        """SELECT 1 FROM stripe_test_memberships WHERE subscriber_id=%s AND subscription_id IS NOT NULL
+           AND status IN ('active','trialing') AND period_end>statement_timestamp() FOR SHARE""",
+        (sid,),
+    )
+    if not cur.fetchone():
+        raise HTTPException(403, "pro_required")
+
+
 def _summary(cur, sid):
     cur.execute(
         """SELECT email,status,slot,format,weekdays,paused_until,confirmed_at,
@@ -322,6 +368,7 @@ def _summary(cur, sid):
     summary["email"] = _mask(summary["email"])
     cur.execute(
         """SELECT count(submitted_at) AS submitted, count(received_at) AS received,
+                   count(*) FILTER (WHERE kind='first')>0 AS sample_claimed,
                    (array_agg(i.number ORDER BY received_at DESC,d.id DESC)
                     FILTER (WHERE received_at IS NOT NULL))[1] AS last_issue
                    FROM deliveries d JOIN issues i ON d.issue_id=i.id
@@ -333,7 +380,7 @@ def _summary(cur, sid):
 
 
 @router.post("/manage")
-def manage(request: Request, data: Control):
+def manage(request: Request, tasks: BackgroundTasks, data: Control):
     from . import queue
 
     store = request.app.state.store
@@ -344,13 +391,29 @@ def manage(request: Request, data: Control):
         reader = _lookup(cur, data.token, "manage", now,
                          billing=request.app.state.billing_enabled and data.action == "view")
         sid = reader["id"]
-        if data.action == "preferences":
+        first_id = None
+        public = public_mail.enabled(store)
+        demo = request.app.state.billing_enabled or public
+        claim = False
+        if data.action == "sample" or (demo and data.action in ("preferences", "pause", "resume")):
+            _require_pro(cur, sid)
+        if data.action in ("sample", "free_sample"):
+            if reader["suppressed"] or reader["status"] != "active" or not reader["confirmed_at"]:
+                raise HTTPException(409, "delivery_inactive")
+            if not demo:
+                raise HTTPException(403, "sample_unavailable")
+            claim = not _sample_claimed(cur, sid)
+            if claim and public and not store.transport.budget_available(cur, now):
+                raise HTTPException(429, "mail_budget_exhausted")
+        if data.action == "preferences" or (data.action == "sample" and claim):
             cur.execute(
                 """UPDATE subscribers SET slot=COALESCE(%s,slot), format=COALESCE(%s,format),
                            weekdays=COALESCE(%s,weekdays) WHERE id=%s""",
                 (data.slot, data.format, data.weekdays, sid),
             )
             _event(cur, now, sid, "preferences")
+        if claim:
+            first_id = queue.first(cur, store, sid, sample=data.action)
         elif data.action == "pause":
             if data.until and (data.days or data.until <= now.date()):
                 raise HTTPException(422, "invalid_pause")
@@ -376,12 +439,18 @@ def manage(request: Request, data: Control):
         elif data.action == "unsubscribe":
             _unsubscribe(cur, store, sid, now)
         result = _summary(cur, sid)
+        if data.action in ("sample", "free_sample"):
+            result["sample_queued"] = first_id is not None
+        if data.action == "view" and reader["preferences"] and reader["preferences"].get("plan"):
+            result["plan"] = reader["preferences"]["plan"]
         if request.app.state.billing_enabled:
             if data.action != "unsubscribe" or _has_membership(cur, sid):
                 result["billing_enabled"] = True
             if reader["purpose"] == "billing":
                 result["billing_only"] = True
-        return result
+    if store.auto_send and first_id:
+        tasks.add_task(queue.run_one, store, only=first_id)
+    return result
 
 
 def _stop(store, raw, purpose):

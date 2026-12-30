@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import RedirectResponse
 from pydantic import StrictBool
 from starlette.concurrency import run_in_threadpool
 from stripe import SignatureVerificationError, WebhookSignature
@@ -18,7 +18,6 @@ from .stripe_test import (
     PRICES,
     SESSIONS,
     SUBSCRIPTIONS,
-    TRIAL_DAYS,
     check,
 )
 
@@ -51,7 +50,7 @@ def _view(row):
         "plan": row["plan"] if row and row["subscription_id"] else None,
         "period_end": period,
         "cancel_at_period_end": bool(row and row["cancel_at_period_end"]),
-        "trial_days": 0 if row and row["trial_used"] else TRIAL_DAYS,
+        "trial_days": 0,  # Legacy clients must not advertise a free trial on new orders.
         "prices": PRICES,
         "pending": row["plan"] if row and not row["subscription_id"] else None,
     }
@@ -141,8 +140,6 @@ def _create(cur, stripe, row, base):
         "success_url": base + "/api/press/billing/return",
         "cancel_url": base + "/api/press/billing/return?cancel=1",
     }
-    if not row["trial_used"]:
-        data["subscription_data[trial_period_days]"] = str(TRIAL_DAYS)
     return _session(cur, stripe, row, stripe.request(SESSIONS, data, idem="hotday-" + ref))
 
 
@@ -267,6 +264,10 @@ def _event(store, stripe, event):
 def router(store, stripe):
     routes = APIRouter()
 
+    @routes.get("/billing/plans")
+    def plans():
+        return {"prices": PRICES, "currency": "usd"}
+
     @routes.post("/billing/status")
     def status(data: Link):
         return _action(store, stripe, data, "status")
@@ -283,19 +284,12 @@ def router(store, stripe):
     def renewal(data: Renewal):
         return _action(store, stripe, data, "renewal")
 
-    @routes.get("/billing/return", response_class=HTMLResponse)
+    @routes.get("/billing/return")
     def redirect_page(cancel: bool = False):
-        heading = "已离开测试付款页" if cancel else "已提交测试付款"
-        en = "Checkout closed" if cancel else "Test checkout submitted"
-        return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>HotDay Pro · Stripe 测试</title>
-        <style>:root{{color-scheme:light dark}}body{{font:17px/1.65 system-ui;max-width:35em;
-        margin:12vh auto;padding:1.5em}}h1{{border-top:2px solid;padding-top:.6em}}</style>
-        <body>HotDay Pro · Stripe 测试<h1>{heading}</h1>
-        <p>不会真实扣款。请关闭此页，回到「管理订阅」刷新会员状态。</p>
-        <p lang="en">{en}. No real charge. Close this tab and refresh your membership in
-        Manage subscription.</p></body></html>"""
+        # A redirect is not a payment receipt. Recover the private link only
+        # in the originating tab, then reconcile this reader with Stripe.
+        outcome = "cancel" if cancel else "success"
+        return RedirectResponse("/#live/checkout/" + outcome, status_code=303)
 
     @routes.post("/webhooks/stripe")
     async def webhook(request: Request):
