@@ -57,8 +57,22 @@ async function check(m) {
     await route("**/agent/config/sources", {
       sources,
       default_selected: sources,
-      labels: {},
+      labels: { "source-0": "腾讯新闻", "source-1": "微博热搜" },
     });
+    const news = {
+      number: 1,
+      source_id: "src_news",
+      title: "吉林冰雪周开幕",
+      platform: sources[0],
+      url: "https://news.example.test/snow?a=1&b=2",
+    };
+    const topic = {
+      number: 3,
+      source_id: "src_topic",
+      title: '滑雪 "<em>热潮</em>"',
+      platform: sources[1],
+      url: "https://trends.example.test/ski",
+    };
     const messages = [];
     await page.route("**/agent/sessions/*/message", (r) => {
       messages.push(r.request().postDataJSON());
@@ -79,7 +93,40 @@ async function check(m) {
       return r.fulfill({
         contentType: "text/event-stream",
         headers,
-        body: 'event: delta\ndata: {"text":"冰雪测试回答"}\n\nevent: done\ndata: {}\n\n',
+        body: [
+          [
+            "delta",
+            {
+              text: "冰雪测试回答 **冰雪周[1]**，滑雪[3][1]，未验证[2][9]。\n\n",
+            },
+          ],
+          [
+            "delta",
+            {
+              text: '`[3]` [站外链接](https://outside.example.test/) [1](https://outside.example.test/) <a href="https://outside.example.test/">外链</a>',
+            },
+          ],
+          ["citation", { citation: topic }],
+          [
+            "citation",
+            {
+              citation: {
+                ...topic,
+                number: 2,
+                source_id: "src_invalid",
+                url: "javascript:void(0)",
+              },
+            },
+          ],
+          ["citation", { citation: news }],
+          ["citation", { citation: news }],
+          ["done", {}],
+        ]
+          .map(
+            ([event, data]) =>
+              `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+          )
+          .join(""),
       });
     });
     await route("**/yellowCalendar", {
@@ -147,7 +194,42 @@ async function check(m) {
     assert.doesNotMatch(alert, /\[object Object\]|source-0/);
     await page.getByRole("button", { name: "重新尝试" }).click();
     await first(".ed-feedback").waitFor();
-    assert.equal(await first(".ed-answer").innerText(), "冰雪测试回答");
+    assert.match(
+      await first(".ed-answer").textContent(),
+      /冰雪测试回答.*未验证\[2\]\[9\]/,
+    );
+    assert.match(await first(".ed-toggle").innerText(), /已引用 2 个来源/);
+    const refs = page.locator(".ed-answer a");
+    const entries = page.locator(".ed-citations a");
+    assert.deepEqual(await refs.allTextContents(), ["[1]", "[3]", "[1]"]);
+    assert.deepEqual(await entries.locator("small").allTextContents(), [
+      "腾讯新闻",
+      "微博热搜",
+    ]);
+    assert.deepEqual(await entries.locator("span").allTextContents(), [
+      `[1] ${news.title}`,
+      `[3] ${topic.title}`,
+    ]);
+    assert.equal(
+      await page
+        .locator(".ed-answer code a, .ed-answer em, .ed-citations em")
+        .count(),
+      0,
+    );
+    for (const [links, expected] of [
+      [refs, [news, topic, news]],
+      [entries, [news, topic]],
+    ]) {
+      for (const [index, source] of expected.entries()) {
+        const link = links.nth(index);
+        assert.equal(await link.getAttribute("href"), source.url);
+        assert.equal(await link.getAttribute("target"), "_blank");
+        assert.equal(
+          await link.getAttribute("rel"),
+          "noopener noreferrer nofollow",
+        );
+      }
+    }
     assert.equal(messages.length, 2);
     for (const message of messages) {
       assert.equal(message.content, question);

@@ -22,7 +22,12 @@ import {
   streamAgentMessage,
   type AgentStreamEvent,
 } from '@/api/agent'
-import { renderSafeMarkdown, safeExternalUrl } from '@/utils/safeAgentContent'
+import {
+  parseCitation,
+  renderCitedAnswer,
+  safeExternalUrl,
+  type Citation,
+} from '@/utils/safeAgentContent'
 import { lengthBucket, trackAgentEvent } from '@/utils/agentAnalytics'
 
 interface TopicContext {
@@ -30,14 +35,6 @@ interface TopicContext {
   source: string
   rank: number
   url?: string
-}
-
-interface Citation {
-  source_id?: string
-  title?: string
-  url?: string
-  platform?: string
-  number?: number
 }
 
 interface ConversationTurn {
@@ -138,14 +135,10 @@ function finishSelection() {
   closeSourcePicker()
   sourceButtonElement.value?.focus({ preventScroll: true })
 }
-function sourceCount(turn: ConversationTurn) {
-  return new Set(visibleCitations(turn).map((item) => item.platform || item.source_id || item.url))
-    .size
-}
 function readSummary(turn: ConversationTurn) {
-  const count = sourceCount(turn)
+  const count = new Set(turn.citations.map((item) => item.platform || item.source_id)).size
   if (!count) return executionSummary(turn)
-  return ui(`已读取 ${count} 个来源`, `Read ${count} ${count === 1 ? 'source' : 'sources'}`)
+  return ui(`已引用 ${count} 个来源`, `Cited ${count} ${count === 1 ? 'source' : 'sources'}`)
 }
 
 const isOpen = ref(false)
@@ -546,14 +539,18 @@ const handleStreamEvent = (event: AgentStreamEvent) => {
     }
     void scrollToLatest()
   } else if (event.event === 'citation') {
-    const citation = (event.data.citation || event.data) as Citation
-    if (activeTurn.value) {
-      const key = citation.source_id || citation.url || citation.title
-      const exists = activeTurn.value.citations.some(
-        (item: Citation) => (item.source_id || item.url || item.title) === key,
+    const citation = parseCitation(event.data.citation ?? event.data)
+    const citations = activeTurn.value?.citations
+    if (!citation || !citations) return
+    if (
+      citations.some(
+        (item) => item.source_id === citation.source_id || item.number === citation.number,
       )
-      if (!exists) activeTurn.value.citations.push(citation)
+    ) {
+      return
     }
+    citations.push(citation)
+    citations.sort((a, b) => a.number - b.number)
   } else if (event.event === 'warning') {
     if (activeTurn.value) {
       activeTurn.value.warning = agentErrorMessage(event.data, '', language.value)
@@ -698,9 +695,9 @@ const pickSuggestion = (suggestionId: string, text: string) => {
   trackAgentEvent('agent_suggestion_click', { suggestion_id: suggestionId })
 }
 
-const trackCitationClick = (citation: Citation, index: number) => {
+const trackCitationClick = (citation: Citation) => {
   trackAgentEvent('agent_citation_click', {
-    citation_position: index + 1,
+    citation_position: citation.number,
     platform: citation.platform || 'unknown',
   })
 }
@@ -743,9 +740,8 @@ const formatTime = (date: Date) =>
     hour12: false,
   }).format(date)
 
-const renderAnswer = (answer: string) => renderSafeMarkdown(answer)
-const visibleCitations = (turn: ConversationTurn) =>
-  turn.citations.filter((citation) => safeExternalUrl(citation.url))
+const citationLabel = (citation: Citation) =>
+  sourceLabels.value[citation.platform] || citation.platform || ui('热点来源', 'Source')
 
 onMounted(() => {
   fullScreen.addEventListener('change', showPanel)
@@ -957,22 +953,27 @@ defineExpose({ open, openForTopic })
                 </p>
               </div>
             </div>
-            <div v-if="turn.answer" class="ed-answer" v-html="renderAnswer(turn.answer)"></div>
+            <div
+              v-if="turn.answer"
+              class="ed-answer"
+              v-html="renderCitedAnswer(turn.answer, turn.citations)"
+            ></div>
             <p v-if="turn.warning" role="status">{{ turn.warning }}</p>
-            <section v-if="visibleCitations(turn).length" class="ed-citations">
-              <h4>{{ ui('参考热点', 'Sources') }}  {{ visibleCitations(turn).length }}</h4>
+            <section v-if="turn.citations.length" class="ed-citations">
+              <h4>{{ ui('参考热点', 'Sources') }}  {{ turn.citations.length }}</h4>
               <a
-                v-for="(citation, index) in visibleCitations(turn)"
-                :key="citation.source_id || citation.url || citation.title"
+                v-for="citation in turn.citations"
+                :key="citation.source_id"
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                :href="safeExternalUrl(citation.url) || undefined"
-                @click="trackCitationClick(citation, index)"
+                :href="citation.url"
+                @click="trackCitationClick(citation)"
               >
-                <span>{{ citation.title || citation.url }}</span>
+                <span
+                  ><b>[{{ citation.number }}]</b> {{ citation.title || citation.url }}</span
+                >
                 <small
-                  >{{ citation.platform || ui('热点来源', 'Source')
-                  }}<img src="./agent-art/link.svg" alt="" /><img
+                  >{{ citationLabel(citation) }}<img src="./agent-art/link.svg" alt="" /><img
                     class="ed-night"
                     src="./agent-art/link-night.svg"
                     alt=""
@@ -1278,7 +1279,10 @@ defineExpose({ open, openForTopic })
             </section>
 
             <div v-if="turn.answer" class="agent-answer">
-              <div class="agent-answer-markdown" v-html="renderAnswer(turn.answer)"></div>
+              <div
+                class="agent-answer-markdown"
+                v-html="renderCitedAnswer(turn.answer, turn.citations)"
+              ></div>
               <span
                 v-if="turn === activeTurn && stage === 'generating'"
                 class="agent-cursor"
@@ -1321,22 +1325,22 @@ defineExpose({ open, openForTopic })
               <span>{{ stageLabels[stage] }}</span>
             </div>
 
-            <section v-if="visibleCitations(turn).length" class="agent-citations">
+            <section v-if="turn.citations.length" class="agent-citations">
               <div class="agent-citation-heading">
-                <strong>{{ ui('参考热点', 'Sources') }} {{ visibleCitations(turn).length }}</strong>
+                <strong>{{ ui('参考热点', 'Sources') }} {{ turn.citations.length }}</strong>
                 <span></span>
               </div>
               <a
-                v-for="(citation, index) in visibleCitations(turn)"
-                :key="citation.source_id || citation.url || citation.title"
-                :href="safeExternalUrl(citation.url) || undefined"
+                v-for="citation in turn.citations"
+                :key="citation.source_id"
+                :href="citation.url"
                 target="_blank"
                 rel="noopener noreferrer nofollow"
                 class="agent-citation"
-                @click="trackCitationClick(citation, index)"
+                @click="trackCitationClick(citation)"
               >
-                <strong>{{ citation.platform || ui('热点来源', 'Source') }}</strong>
-                <span>{{ citation.title || citation.url }}</span>
+                <strong>{{ citationLabel(citation) }}</strong>
+                <span>[{{ citation.number }}] {{ citation.title || citation.url }}</span>
               </a>
             </section>
 
@@ -2832,6 +2836,20 @@ defineExpose({ open, openForTopic })
 }
 .ed-answer pre {
   white-space: pre-wrap;
+}
+.ed-answer a,
+.ed-citations b {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ed-answer a {
+  display: inline-block;
+  min-width: 26px;
+  text-align: center;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .ed-citations {
   gap: 10px;
