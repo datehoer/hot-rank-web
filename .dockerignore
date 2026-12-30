@@ -2,6 +2,9 @@ ui/node_modules
 ui/dist
 vue-ui/node_modules
 vue-ui/dist
+vue-ui/dist-*
+.venv-press/
+.press-local/
 .git
 .env
 .env.*.local

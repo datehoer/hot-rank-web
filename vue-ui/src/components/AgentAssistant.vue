@@ -21,7 +21,10 @@ import {
   streamAgentMessage,
   type AgentStreamEvent,
 } from '@/api/agent'
-import { renderSafeMarkdown, safeExternalUrl } from '@/utils/safeAgentContent'
+import {
+  renderSafeMarkdown,
+  safeExternalUrl,
+} from '@/utils/safeAgentContent'
 import { lengthBucket, trackAgentEvent } from '@/utils/agentAnalytics'
 
 interface TopicContext {
@@ -82,71 +85,7 @@ type AgentStage =
   | 'stopped'
   | 'error'
 
-const { t, locale } = useI18n()
-const language = computed(() => (locale.value === 'en' ? 'en' : 'zh-CN'))
-const ui = (zh: string, en: string) => (language.value === 'en' ? en : zh)
-const dailyQuestion = computed(() =>
-  ui('今天有哪些值得关注的热点？', 'What’s worth following today?'),
-)
-const compareQuestion = computed(() =>
-  ui('对比一下今天不同平台的热门话题', 'Compare today’s trending topics across platforms.'),
-)
-const props = defineProps<{ editorial?: boolean }>()
-const snowQuestion = computed(() =>
-  ui('今天各个平台都在聊哪些冰雪话题？', 'What winter sports and snow stories are trending today?'),
-)
-const topicExample = computed(() =>
-  ui('从「冰雪热解锁新玩法」开始提问', 'Ask about “New ways to enjoy the snow”'),
-)
-const milestones = computed(() => [
-  { stage: 'planning', label: ui('理解问题', 'Understand the question') },
-  { stage: 'searching', label: ui('检索相关热点', 'Find related stories') },
-  { stage: 'fetching', label: ui('读取新闻来源', 'Read news sources') },
-  { stage: 'comparing', label: ui('比较不同报道', 'Compare coverage') },
-  { stage: 'generating', label: ui('生成回答', 'Write an answer') },
-])
-const currentStep = computed(() => milestones.value.findIndex((step) => step.stage === stage.value))
-const allSelected = computed(
-  () => sources.value.length > 0 && selectedSources.value.length === sources.value.length,
-)
-const readerSources = computed(() => {
-  if (!sources.value.length || language.value === 'en') return sourceSummary.value
-  return allSelected.value
-    ? `全部来源  ${sources.value.length}`
-    : `已选  ${selectedSources.value.length} / ${sources.value.length}`
-})
-
-function suggestStory() {
-  topicContext.value = {
-    title: ui('冰雪热解锁新玩法', 'New ways to enjoy the snow'),
-    source: '抖音热搜',
-    rank: 3,
-  }
-  pickSuggestion('snow_story', snowQuestion.value)
-}
-async function askSuggestion() {
-  pickSuggestion('snow_topics', snowQuestion.value)
-  if (canSend.value) await send()
-  else if (!loadingSources.value) await toggleSourcePicker()
-}
-function showAllSources() {
-  if (allSelected.value) selectedSources.value = []
-  else selectAllSources()
-}
-function finishSelection() {
-  closeSourcePicker()
-  sourceButtonElement.value?.focus({ preventScroll: true })
-}
-function sourceCount(turn: ConversationTurn) {
-  return new Set(visibleCitations(turn).map((item) => item.platform || item.source_id || item.url))
-    .size
-}
-function readSummary(turn: ConversationTurn) {
-  const count = sourceCount(turn)
-  if (!count) return executionSummary(turn)
-  return ui(`已读取 ${count} 个来源`, `Read ${count} ${count === 1 ? 'source' : 'sources'}`)
-}
-
+const { t } = useI18n()
 const isOpen = ref(false)
 const launcher = ref<HTMLButtonElement | null>(null)
 const panel = ref<HTMLDialogElement | null>(null)
@@ -203,14 +142,11 @@ const canSend = computed(
   () => draft.value.trim().length > 0 && selectedSources.value.length > 0 && !isRunning.value,
 )
 const sourceSummary = computed(() => {
-  if (!sources.value.length) {
-    return loadingSources.value ? ui('加载来源', 'Loading sources') : ui('暂无来源', 'No sources')
-  }
+  if (!sources.value.length) return loadingSources.value ? '加载来源' : '暂无来源'
   if (selectedSources.value.length === sources.value.length) {
-    return ui(`全部来源 ${sources.value.length}`, `All sources (${sources.value.length})`)
+    return `全部来源 ${sources.value.length}`
   }
-  const count = `${selectedSources.value.length}/${sources.value.length}`
-  return ui(`已选 ${count}`, `${count} selected`)
+  return `已选 ${selectedSources.value.length}/${sources.value.length}`
 })
 const filteredSources = computed(() => {
   const query = sourceSearch.value.trim().toLocaleLowerCase()
@@ -218,22 +154,25 @@ const filteredSources = computed(() => {
 
   return sources.value.filter((source) => {
     const label = sourceLabels.value[source] || source
-    return source.toLocaleLowerCase().includes(query) || label.toLocaleLowerCase().includes(query)
+    return (
+      source.toLocaleLowerCase().includes(query) ||
+      label.toLocaleLowerCase().includes(query)
+    )
   })
 })
 
-const stageLabels = computed<Record<AgentStage, string>>(() => ({
-  idle: ui('等待提问', 'Ready for a question'),
-  connecting: ui('正在连接热点助手', 'Connecting to HotDay'),
-  planning: ui('正在理解问题', 'Reading your question'),
-  searching: ui('正在检索相关热点', 'Searching for related topics'),
-  fetching: ui('正在读取新闻来源', 'Reading news sources'),
-  comparing: ui('正在比较不同报道', 'Comparing reports'),
-  generating: ui('正在生成回答', 'Writing a response'),
-  completed: ui('回答已完成', 'Response complete'),
-  stopped: ui('已停止生成', 'Stopped'),
-  error: ui('生成失败', 'Response failed'),
-}))
+const stageLabels: Record<AgentStage, string> = {
+  idle: '等待提问',
+  connecting: '正在连接热点助手',
+  planning: '正在理解问题',
+  searching: '正在检索相关热点',
+  fetching: '正在读取新闻来源',
+  comparing: '正在比较不同报道',
+  generating: '正在生成回答',
+  completed: '回答已完成',
+  stopped: '已停止生成',
+  error: '生成失败',
+}
 
 const visibleSteps = computed(() => {
   return processSteps.value.map((step, index) => ({
@@ -245,12 +184,7 @@ const visibleSteps = computed(() => {
   }))
 })
 
-const scrollToLatest = async (force = false) => {
-  // Check the previous DOM before Vue inserts streamed text. Let a reader who
-  // scrolled up stay there until they return to the bottom or ask a question.
-  const el = conversationElement.value
-  if (props.editorial && !force && el && el.scrollHeight - el.clientHeight - el.scrollTop > 24)
-    return
+const scrollToLatest = async () => {
   await nextTick()
   if (conversationElement.value) {
     conversationElement.value.scrollTop = conversationElement.value.scrollHeight
@@ -259,7 +193,7 @@ const scrollToLatest = async (force = false) => {
 
 const focusInput = async () => {
   await nextTick()
-  inputElement.value?.focus({ preventScroll: props.editorial })
+  inputElement.value?.focus()
 }
 
 // The full-screen assistant blocks the page. On desktop the feed remains usable.
@@ -271,8 +205,7 @@ function showPanel() {
     if (fullScreen.matches) el.showModal()
     else el.show()
   }
-  if (props.editorial && fullScreen.matches) el.focus({ preventScroll: true })
-  else inputElement.value?.focus({ preventScroll: props.editorial })
+  inputElement.value?.focus()
 }
 
 const open = (entrySource: 'global' | 'rank_card' = 'global') => {
@@ -283,33 +216,15 @@ const open = (entrySource: 'global' | 'rank_card' = 'global') => {
   trackAgentEvent('agent_panel_open', { entry_source: entrySource })
 }
 
-function restoreFocus() {
-  if (isOpen.value) return
-  const target = invoker?.isConnected && invoker !== document.body ? invoker : launcher.value
-  target?.focus({ preventScroll: true })
-  invoker = null
-}
-
-function afterLeave(el: Element) {
-  if (!props.editorial) return
-  if (el instanceof HTMLDialogElement && el.open) el.close()
-  restoreFocus()
-}
-
-function onCancel(event: Event) {
-  if (!props.editorial) return
-  event.preventDefault()
-  if (sourcePickerOpen.value) finishSelection()
-  else close()
-}
-
 const close = () => {
   if (!isOpen.value) return
-  // Native close hides the dialog immediately. Keep the reader panel open
-  // through Vue's leave transition so the modal scroll lock lasts to its end.
-  if (!props.editorial) panel.value?.close()
+  panel.value?.close()
   isOpen.value = false
-  if (!props.editorial) void nextTick(restoreFocus)
+  void nextTick(() => {
+    const target = invoker?.isConnected && invoker !== document.body ? invoker : launcher.value
+    target?.focus({ preventScroll: true })
+    invoker = null
+  })
   sourcePickerOpen.value = false
   trackAgentEvent('agent_panel_close', {
     run_active: isRunning.value,
@@ -319,7 +234,7 @@ const close = () => {
 
 const openForTopic = (topic: TopicContext) => {
   topicContext.value = topic
-  draft.value = ui('帮我看看这件事的最新进展', 'What’s the latest on this story?')
+  draft.value = '帮我看看这件事的最新进展'
   open('rank_card')
   trackAgentEvent('agent_topic_context_add', {
     platform: topic.source,
@@ -328,7 +243,6 @@ const openForTopic = (topic: TopicContext) => {
 }
 
 const newConversation = () => {
-  if (props.editorial) closeSourcePicker()
   const previousTurns = turns.value.length
   if (isRunning.value) stopGeneration()
   turns.value = []
@@ -356,8 +270,7 @@ const loadSources = async () => {
       : sources.value
     selectedSources.value = defaults.filter((source) => sources.value.includes(source))
   } catch (error) {
-    sourceError.value =
-      error instanceof Error ? error.message : ui('无法加载来源', 'Couldn’t load sources.')
+    sourceError.value = error instanceof Error ? error.message : '无法加载来源'
   } finally {
     loadingSources.value = false
   }
@@ -377,7 +290,7 @@ const toggleSourcePicker = async () => {
   sourcePickerOpen.value = !sourcePickerOpen.value
   if (sourcePickerOpen.value) {
     await nextTick()
-    sourceSearchElement.value?.focus({ preventScroll: props.editorial })
+    sourceSearchElement.value?.focus()
   }
 }
 
@@ -388,7 +301,10 @@ const closeSourcePicker = () => {
 const handleDocumentPointerDown = (event: PointerEvent) => {
   if (!sourcePickerOpen.value) return
   const target = event.target as Node
-  if (sourcePickerElement.value?.contains(target) || sourceButtonElement.value?.contains(target)) {
+  if (
+    sourcePickerElement.value?.contains(target) ||
+    sourceButtonElement.value?.contains(target)
+  ) {
     return
   }
   closeSourcePicker()
@@ -397,18 +313,14 @@ const handleDocumentPointerDown = (event: PointerEvent) => {
 const handleDocumentKeydown = (event: KeyboardEvent) => {
   if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
   if (!sourcePickerOpen.value) {
-    if (
-      !fullScreen.matches &&
-      event.target instanceof Node &&
-      panel.value?.contains(event.target)
-    ) {
+    if (!fullScreen.matches && event.target instanceof Node && panel.value?.contains(event.target)) {
       close()
     }
     return
   }
   event.preventDefault()
   closeSourcePicker()
-  sourceButtonElement.value?.focus({ preventScroll: props.editorial })
+  sourceButtonElement.value?.focus()
 }
 
 const setStage = (nextStage: AgentStage) => {
@@ -421,7 +333,7 @@ const recordProcessStep = (nextStage: string, message?: unknown) => {
   const label =
     typeof message === 'string' && message.trim()
       ? message.trim()
-      : stageLabels.value[nextStage as AgentStage] || nextStage
+      : stageLabels[nextStage as AgentStage] || nextStage
   const previous = processSteps.value[processSteps.value.length - 1]
   if (previous?.stage === nextStage && previous.label === label) return
   processSteps.value.push({ stage: nextStage, label })
@@ -439,9 +351,7 @@ const upsertReasoning = (data: Record<string, unknown>) => {
     item = {
       kind: 'reasoning',
       id,
-      label: data.round
-        ? ui(`第 ${data.round} 轮分析`, `Analysis round ${data.round}`)
-        : ui('执行思路', 'Analysis'),
+      label: data.round ? `第 ${data.round} 轮分析` : '执行思路',
       text: '',
       status: 'running',
     }
@@ -466,7 +376,7 @@ const addToolCall = (data: Record<string, unknown>) => {
   turn.executionItems.push({
     kind: 'tool',
     id,
-    label: String(data.label || ui('调用热点工具', 'Using the trends tool')),
+    label: String(data.label || '调用热点工具'),
     detail: typeof data.detail === 'string' ? data.detail : '',
     status: 'running',
   })
@@ -484,7 +394,7 @@ const completeToolCall = (data: Record<string, unknown>) => {
     item = {
       kind: 'tool',
       id: id || `tool-result-${turn.executionItems.length}`,
-      label: ui('热点工具', 'Trends tool'),
+      label: '热点工具',
       status: 'running',
     }
     turn.executionItems.push(item)
@@ -495,7 +405,9 @@ const completeToolCall = (data: Record<string, unknown>) => {
     ? (nextStatus as ExecutionItem['status'])
     : 'completed'
   item.summary = typeof data.summary === 'string' ? data.summary : ''
-  item.durationMs = Number.isFinite(Number(data.duration_ms)) ? Number(data.duration_ms) : undefined
+  item.durationMs = Number.isFinite(Number(data.duration_ms))
+    ? Number(data.duration_ms)
+    : undefined
 }
 
 const executionSummary = (turn: ConversationTurn) => {
@@ -503,8 +415,7 @@ const executionSummary = (turn: ConversationTurn) => {
     const item = turn.executionItems[i]
     if (item.status === 'running') return item.label
   }
-  const count = turn.executionItems.length
-  return ui(`${count} 项执行记录`, `${count} ${count === 1 ? 'step' : 'steps'}`)
+  return `${turn.executionItems.length} 项执行记录`
 }
 
 const handleStreamEvent = (event: AgentStreamEvent) => {
@@ -518,7 +429,7 @@ const handleStreamEvent = (event: AgentStreamEvent) => {
     }
   } else if (event.event === 'status') {
     const nextStage = String(event.data.stage || '') as AgentStage
-    if (nextStage in stageLabels.value) {
+    if (nextStage in stageLabels) {
       setStage(nextStage)
       recordProcessStep(nextStage, event.data.message)
     }
@@ -537,9 +448,13 @@ const handleStreamEvent = (event: AgentStreamEvent) => {
     if (!firstDeltaSent) {
       firstDeltaSent = true
       const turn = activeTurn.value
-      const toolStageSeen = turn ? turn.executionItems.some((item) => item.kind === 'tool') : false
+      const toolStageSeen = turn
+        ? turn.executionItems.some((item) => item.kind === 'tool')
+        : false
       trackAgentEvent('agent_first_delta', {
-        first_delta_ms: runStartedAt ? Math.round(performance.now() - runStartedAt) : 0,
+        first_delta_ms: runStartedAt
+          ? Math.round(performance.now() - runStartedAt)
+          : 0,
         tool_stage_seen: toolStageSeen,
       })
     }
@@ -562,17 +477,16 @@ const handleStreamEvent = (event: AgentStreamEvent) => {
     setStage('completed')
     const turn = activeTurn.value
     trackAgentEvent('agent_run_complete', {
-      duration_ms: runStartedAt ? Math.round(performance.now() - runStartedAt) : 0,
+      duration_ms: runStartedAt
+        ? Math.round(performance.now() - runStartedAt)
+        : 0,
       citation_count: turn ? turn.citations.length : 0,
       finish_reason: 'complete',
       output_length_bucket: lengthBucket(turn ? turn.answer.length : 0),
     })
   } else if (event.event === 'error') {
     streamEnded.value = true
-    const message = String(
-      event.data.message ||
-        ui('热点助手暂时无法回答，请重试', 'The assistant is unavailable. Please try again.'),
-    )
+    const message = String(event.data.message || '热点助手暂时无法回答，请重试')
     const errorCode = String(event.data.code || 'UNKNOWN')
     if (activeTurn.value) {
       activeTurn.value.error = message
@@ -622,7 +536,7 @@ const send = async () => {
   streamEnded.value = false
   controller.value = new AbortController()
   sourcePickerOpen.value = false
-  await scrollToLatest(true)
+  await scrollToLatest()
 
   try {
     await streamAgentMessage(
@@ -639,12 +553,7 @@ const send = async () => {
     )
 
     if (!streamEnded.value) {
-      turn.error = props.editorial
-        ? ui(
-            '网络连接中断，已收到的内容会保留。',
-            'Connection lost. The partial response is still here.',
-          )
-        : ui('连接提前结束，请重新尝试', 'The connection ended early. Please try again.')
+      turn.error = '连接提前结束，请重新尝试'
       turn.incomplete = Boolean(turn.answer)
       setStage('error')
     }
@@ -653,10 +562,7 @@ const send = async () => {
       turn.incomplete = Boolean(turn.answer)
       setStage('stopped')
     } else {
-      turn.error =
-        error instanceof Error
-          ? error.message
-          : ui('请求失败，请重试', 'Request failed. Please try again.')
+      turn.error = error instanceof Error ? error.message : '请求失败，请重试'
       turn.incomplete = Boolean(turn.answer)
       setStage('error')
     }
@@ -724,7 +630,8 @@ const openLauncher = () => {
 }
 
 const isTurnFinalized = (turn: ConversationTurn) =>
-  turn !== activeTurn.value || ['completed', 'stopped', 'error'].includes(stage.value)
+  turn !== activeTurn.value ||
+  ['completed', 'stopped', 'error'].includes(stage.value)
 
 const handleComposerKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
@@ -734,11 +641,9 @@ const handleComposerKeydown = (event: KeyboardEvent) => {
 }
 
 const formatTime = (date: Date) =>
-  new Intl.DateTimeFormat(language.value, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date)
+  new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(
+    date,
+  )
 
 const renderAnswer = (answer: string) => renderSafeMarkdown(answer)
 const visibleCitations = (turn: ConversationTurn) =>
@@ -784,671 +689,283 @@ defineExpose({ open, openForTopic })
     <span>{{ t('app.openAssistant') }}</span>
   </button>
 
-  <Transition name="agent-panel" @after-leave="afterLeave">
+  <Transition name="agent-panel">
     <dialog
       v-if="isOpen"
       ref="panel"
       class="agent-panel"
-      :class="{ 'ed-assistant': editorial }"
-      :lang="language"
-      :aria-label="ui('热点助手', 'HotDay AI')"
-      @cancel="onCancel"
+      lang="zh-CN"
+      aria-label="热点助手"
       @close="!panel?.open && close()"
     >
-      <template v-if="editorial">
-        <header class="ed-heading">
-          <button class="ed-back" type="button" :aria-label="ui('返回', 'Back')" @click="close">
-            <img src="./agent-art/back.svg" alt="" /><img
-              class="ed-night"
-              src="./agent-art/back-night.svg"
-              alt=""
-            />
-          </button>
-          <h2>{{ ui('热点助手', 'HotDay AI') }}</h2>
-          <button type="button" class="ed-new" @click="newConversation">
-            <img src="./agent-art/plus.svg" alt="" /><img
-              class="ed-night"
-              src="./agent-art/plus-night.svg"
-              alt=""
-            />{{ ui('新对话', 'New chat') }}
-          </button>
-          <button
-            class="ed-close"
-            type="button"
-            :aria-label="ui('关闭热点助手', 'Close HotDay AI')"
-            @click="close"
-          >
-            <img src="./agent-art/close.svg" alt="" /><img
-              class="ed-night"
-              src="./agent-art/close-night.svg"
-              alt=""
-            />
-          </button>
-        </header>
+      <header class="agent-header">
+        <button type="button" class="agent-mobile-back" aria-label="返回" @click="close">
+          <ArrowLeftIcon />
+        </button>
+        <h2>热点助手</h2>
+        <button type="button" class="agent-new-conversation" @click="newConversation">
+          <PlusIcon />
+          <span>新对话</span>
+        </button>
+        <button type="button" class="agent-close" aria-label="关闭热点助手" @click="close">
+          <XMarkIcon />
+        </button>
+      </header>
 
-        <section ref="conversationElement" class="ed-scroll">
-          <div v-if="!turns.length && !topicContext" class="ed-intro">
-            <h3>{{ ui('从热点开始提问', 'Ask about a trending topic') }}</h3>
-            <p>
-              {{
-                ui(
-                  '我会从已收录的热点和新闻来源中检索、阅读并整理回答。',
-                  'I’ll search HotDay’s rankings and news sources and summarize what I find.',
-                )
-              }}
-            </p>
-            <div>
-              <button type="button" @click="askSuggestion" :disabled="loadingSources">
-                {{ snowQuestion }}<img src="./agent-art/prompt.svg" alt="" />
-              </button>
-              <button type="button" @click="suggestStory">
-                {{ topicExample }}<img src="./agent-art/prompt.svg" alt="" />
-              </button>
-            </div>
+      <section v-if="topicContext" class="agent-context" aria-label="当前热点">
+        <div class="agent-context-body">
+          <span>来自：{{ topicContext.source }} #{{ topicContext.rank }}</span>
+          <a
+            v-if="safeTopicUrl"
+            :href="safeTopicUrl"
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+          >
+            {{ topicContext.title }}
+          </a>
+          <strong v-else>{{ topicContext.title }}</strong>
+        </div>
+        <button
+          type="button"
+          class="agent-context-remove"
+          aria-label="移除热点上下文"
+          @click="removeTopicContext"
+        >
+          <XMarkIcon />
+        </button>
+      </section>
+
+      <section ref="conversationElement" class="agent-conversation">
+        <div v-if="!turns.length" class="agent-empty">
+          <MagnifyingGlassIcon />
+          <h3>从热点开始提问</h3>
+          <p>我会从已收录的热点和新闻来源中检索、阅读并整理回答。</p>
+          <button type="button" @click="pickSuggestion('today_hot', '今天有哪些值得关注的热点？')">
+            今天有哪些值得关注的热点？
+          </button>
+          <button type="button" @click="pickSuggestion('compare_platforms', '对比一下今天不同平台的热门话题')">
+            对比不同平台的热门话题
+          </button>
+        </div>
+
+        <article v-for="turn in turns" :key="turn.id" class="agent-turn">
+          <div class="agent-user-row">
+            <p>{{ turn.question }}</p>
+            <time>{{ formatTime(turn.askedAt) }}</time>
           </div>
-          <section
-            v-if="topicContext && (!turns.length || !isRunning)"
-            class="ed-topic"
-            :aria-label="ui('当前热点', 'Current topic')"
-          >
-            <h3>{{ ui('话题已添加', 'Topic added') }}</h3>
-            <div>
-              <div class="ed-topic-line">
-                <span>{{
-                  ui(
-                    '来自' + topicContext.source + '  ·  第 ' + topicContext.rank + ' 名',
-                    'From ' + topicContext.source + '  ·  #' + topicContext.rank,
-                  )
-                }}</span>
-                <button
-                  type="button"
-                  :aria-label="ui('移除热点上下文', 'Remove topic')"
-                  @click="removeTopicContext"
-                >
-                  <img src="./agent-art/clear.svg" alt="" />
-                </button>
-              </div>
-              <a
-                v-if="safeTopicUrl"
-                :href="safeTopicUrl"
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                >{{ topicContext.title }}</a
-              >
-              <strong v-else>{{ topicContext.title }}</strong>
-            </div>
-            <p v-if="!turns.length">
-              {{
-                ui(
-                  '可以直接发送，也可以修改下方的问题。',
-                  'Send the question below or edit it first.',
-                )
-              }}
-            </p>
-          </section>
 
-          <article class="ed-turn" v-for="turn in turns" :key="turn.id">
-            <p class="ed-question">{{ turn.question }}</p>
-            <template v-if="turn === activeTurn && isRunning">
-              <section v-if="!turn.answer" class="ed-progress">
-                <h3>{{ stageLabels[stage] }}</h3>
-                <ol>
-                  <li
-                    v-for="(item, i) in milestones"
-                    :key="item.stage"
-                    :aria-current="currentStep === i ? 'step' : undefined"
-                  >
-                    <img
-                      v-if="i < currentStep"
-                      src="./agent-art/done.svg"
-                      :alt="ui('完成', 'Done')"
-                    />
-                    <span v-else>{{ String(i + 1).padStart(2, '0') }}</span
-                    >{{ item.label }}
-                  </li>
-                </ol>
-              </section>
-              <hr />
-              <button class="ed-outline ed-stop" type="button" @click="stopGeneration">
-                {{ ui('停止生成', 'Stop generating') }}
-              </button>
-            </template>
-            <div
-              v-if="turn.answer || (turn.executionItems.length && !isRunning)"
-              class="ed-process"
+          <ol v-if="turn === activeTurn && visibleSteps.length" class="agent-steps">
+            <li
+              v-for="(step, stepIndex) in visibleSteps"
+              :key="`${step.stage}-${stepIndex}`"
+              :data-state="step.state"
             >
-              <button
-                class="ed-toggle"
-                type="button"
-                :aria-expanded="turn.executionExpanded"
-                @click="turn.executionExpanded = !turn.executionExpanded"
+              <span class="agent-step-marker">
+                <CheckIcon v-if="step.state === 'complete'" />
+                <span v-else-if="step.state === 'active'" class="agent-spinner"></span>
+              </span>
+              <span>{{ step.label }}</span>
+            </li>
+          </ol>
+
+          <section v-if="turn.executionItems.length" class="agent-execution">
+            <button
+              type="button"
+              class="agent-execution-toggle"
+              :aria-expanded="turn.executionExpanded"
+              @click="turn.executionExpanded = !turn.executionExpanded"
+            >
+              <span class="agent-execution-symbol">&gt;_</span>
+              <span class="agent-execution-title">
+                <strong>执行详情</strong>
+                <small>{{ executionSummary(turn) }}</small>
+              </span>
+              <ChevronDownIcon :data-open="turn.executionExpanded" />
+            </button>
+
+            <div v-if="turn.executionExpanded" class="agent-execution-list">
+              <article
+                v-for="item in turn.executionItems"
+                :key="`${item.kind}-${item.id}`"
+                class="agent-execution-item"
+                :data-status="item.status"
               >
-                <span class="ed-icon"
-                  ><img src="./agent-art/read.svg" alt="" /><img
-                    class="ed-night"
-                    src="./agent-art/read-night.svg"
-                    alt=""
-                /></span>
-                {{ readSummary(turn) }}<span>·</span>{{ ui('执行详情', 'Activity') }}
-                <span class="ed-icon"
-                  ><img src="./agent-art/down.svg" alt="" /><img
-                    class="ed-night"
-                    src="./agent-art/down-night.svg"
-                    alt=""
-                /></span>
-              </button>
-              <div v-if="turn.executionExpanded" class="ed-log">
-                <article v-for="item in turn.executionItems" :key="item.kind + item.id">
+                <span class="agent-execution-marker">
+                  <span v-if="item.status === 'running'" class="agent-spinner"></span>
+                  <CheckIcon v-else-if="item.status === 'completed'" />
+                  <span v-else>—</span>
+                </span>
+                <div>
                   <strong>{{ item.label }}</strong>
                   <p v-if="item.kind === 'reasoning' && item.text">{{ item.text }}</p>
                   <p v-else-if="item.detail">{{ item.detail }}</p>
-                  <small v-if="item.summary"
-                    >{{ item.summary }}
-                    <template v-if="item.durationMs !== undefined"
-                      >· {{ item.durationMs }}ms</template
-                    ></small
-                  >
-                </article>
-                <p v-if="!turn.executionItems.length">
-                  {{ ui('本次回答没有额外的执行记录。', 'No further activity was reported.') }}
-                </p>
-              </div>
-            </div>
-            <div v-if="turn.answer" class="ed-answer" v-html="renderAnswer(turn.answer)"></div>
-            <p v-if="turn.warning" role="status">{{ turn.warning }}</p>
-            <section v-if="visibleCitations(turn).length" class="ed-citations">
-              <h4>{{ ui('参考热点', 'Sources') }}  {{ visibleCitations(turn).length }}</h4>
-              <a
-                v-for="(citation, index) in visibleCitations(turn)"
-                :key="citation.source_id || citation.url || citation.title"
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                :href="safeExternalUrl(citation.url) || undefined"
-                @click="trackCitationClick(citation, index)"
-              >
-                <span>{{ citation.title || citation.url }}</span>
-                <small
-                  >{{ citation.platform || ui('热点来源', 'Source')
-                  }}<img src="./agent-art/link.svg" alt="" /><img
-                    class="ed-night"
-                    src="./agent-art/link-night.svg"
-                    alt=""
-                /></small>
-              </a>
-            </section>
-            <div
-              v-if="turn.answer && isTurnFinalized(turn)"
-              class="ed-feedback"
-              role="group"
-              :aria-label="ui('回答反馈', 'Rate this response')"
-            >
-              <button
-                type="button"
-                :aria-pressed="turn.rating === 'up'"
-                :aria-label="ui('回答有帮助', 'Helpful')"
-                @click="submitFeedback(turn, 'up')"
-              >
-                <img src="./agent-art/upvote.svg" alt="" /><img
-                  class="ed-night"
-                  src="./agent-art/upvote-night.svg"
-                  alt=""
-                />
-              </button>
-              <button
-                type="button"
-                :aria-pressed="turn.rating === 'down'"
-                :aria-label="ui('回答没有帮助', 'Not helpful')"
-                @click="submitFeedback(turn, 'down')"
-              >
-                <img src="./agent-art/downvote.svg" alt="" /><img
-                  class="ed-night"
-                  src="./agent-art/downvote-night.svg"
-                  alt=""
-                />
-              </button>
-            </div>
-            <template v-if="turn.error">
-              <h3 class="ed-error">
-                <img src="./agent-art/error.svg" alt="" />{{
-                  ui('没有完成这次回答', 'The response is incomplete')
-                }}
-              </h3>
-              <p role="alert">{{ turn.error }}</p>
-              <button
-                v-if="turn === activeTurn && stage === 'error'"
-                class="ed-outline"
-                type="button"
-                @click="retry"
-              >
-                {{ ui('重新尝试', 'Try again') }}
-              </button>
-            </template>
-            <p v-else-if="turn === activeTurn && stage === 'stopped'">
-              {{
-                ui(
-                  '已停止生成，已收到的内容会保留。',
-                  'Stopped. The partial response is still here.',
-                )
-              }}
-            </p>
-          </article>
-        </section>
-
-        <footer class="ed-foot">
-          <section
-            v-if="sourcePickerOpen"
-            class="ed-sources"
-            ref="sourcePickerElement"
-            role="dialog"
-            :aria-label="ui('选择查询来源', 'Choose sources')"
-          >
-            <header>
-              <h3>{{ ui('查询来源', 'Sources') }}</h3>
-              <button type="button" @click="finishSelection">{{ ui('完成', 'Done') }}</button>
-            </header>
-            <label class="ed-search">
-              <img src="./agent-art/search.svg" alt="" />
-              <input
-                ref="sourceSearchElement"
-                type="search"
-                v-model="sourceSearch"
-                :placeholder="ui('搜索来源', 'Search sources')"
-                :aria-label="ui('搜索查询来源', 'Search available sources')"
-              />
-            </label>
-            <p v-if="sourceError" role="alert">
-              {{ sourceError }}
-              <button type="button" @click="loadSources">{{ ui('重试', 'Retry') }}</button>
-            </p>
-            <div v-else class="ed-source-list">
-              <label
-                >{{ ui('全部选择', 'Select all')
-                }}<input type="checkbox" :checked="allSelected" @change="showAllSources"
-              /></label>
-              <label v-for="source in filteredSources" :key="source"
-                >{{ sourceLabels[source] || source
-                }}<input
-                  type="checkbox"
-                  :checked="selectedSources.includes(source)"
-                  @change="toggleSource(source)"
-              /></label>
-              <p v-if="!filteredSources.length">
-                {{ ui('没有匹配的来源', 'No matching sources') }}
-              </p>
+                  <small v-if="item.summary">
+                    {{ item.summary }}
+                    <template v-if="item.durationMs !== undefined">
+                      · {{ item.durationMs }}ms
+                    </template>
+                  </small>
+                </div>
+              </article>
             </div>
           </section>
-          <span class="sr-only" role="status">{{
-            stage === 'idle' ? '' : stageLabels[stage]
-          }}</span>
-          <div class="ed-composer">
-            <textarea
-              ref="inputElement"
-              v-model="draft"
-              rows="1"
-              :placeholder="
-                turns.length
-                  ? ui('继续追问…', 'Ask a follow-up…')
-                  : ui('输入你的问题…', 'Ask a question…')
-              "
-              :disabled="isRunning"
-              :aria-label="ui('向热点助手提问', 'Ask HotDay AI')"
-              @keydown="handleComposerKeydown"
-            ></textarea>
-            <div>
-              <button
-                type="button"
-                class="ed-picker"
-                ref="sourceButtonElement"
-                :aria-expanded="sourcePickerOpen"
-                @click="toggleSourcePicker"
-              >
-                <span class="ed-icon"
-                  ><img src="./agent-art/source.svg" alt="" /><img
-                    class="ed-night"
-                    src="./agent-art/source-night.svg"
-                    alt=""
-                /></span>
-                <span>{{ readerSources }}</span>
-                <span class="ed-icon"
-                  ><img src="./agent-art/down.svg" alt="" /><img
-                    class="ed-night"
-                    src="./agent-art/down-night.svg"
-                    alt=""
-                /></span>
-              </button>
-              <button
-                type="button"
-                class="ed-send"
-                :disabled="!canSend"
-                :aria-label="ui('发送', 'Send')"
-                @click="send"
-              >
-                <img src="./agent-art/send.svg" alt="" /><img
-                  class="ed-night"
-                  src="./agent-art/send-night.svg"
-                  alt=""
-                />
-              </button>
-            </div>
-          </div>
-          <p>
-            {{
-              ui('回答由 AI 生成，请核对原文。', 'AI-generated answer. Check the original sources.')
-            }}
-          </p>
-        </footer>
-      </template>
-      <template v-else>
-        <header class="agent-header">
-          <button
-            type="button"
-            class="agent-mobile-back"
-            :aria-label="ui('返回', 'Back')"
-            @click="close"
-          >
-            <ArrowLeftIcon />
-          </button>
-          <h2>{{ ui('热点助手', 'HotDay AI') }}</h2>
-          <button type="button" class="agent-new-conversation" @click="newConversation">
-            <PlusIcon />
-            <span>{{ ui('新对话', 'New chat') }}</span>
-          </button>
-          <button
-            type="button"
-            class="agent-close"
-            :aria-label="ui('关闭热点助手', 'Close HotDay AI')"
-            @click="close"
-          >
-            <XMarkIcon />
-          </button>
-        </header>
 
-        <section
-          v-if="topicContext"
-          class="agent-context"
-          :aria-label="ui('当前热点', 'Current topic')"
-        >
-          <div class="agent-context-body">
-            <span
-              >{{ ui('来自：', 'From ') }}{{ topicContext.source }} #{{ topicContext.rank }}</span
+          <div v-if="turn.answer" class="agent-answer">
+            <div class="agent-answer-markdown" v-html="renderAnswer(turn.answer)"></div>
+            <span v-if="turn === activeTurn && stage === 'generating'" class="agent-cursor"></span>
+          </div>
+
+          <div
+            v-if="turn.answer && isTurnFinalized(turn)"
+            class="agent-feedback"
+            role="group"
+            aria-label="回答反馈"
+          >
+            <button
+              type="button"
+              :aria-pressed="turn.rating === 'up'"
+              aria-label="回答有帮助"
+              @click="submitFeedback(turn, 'up')"
             >
+              <HandThumbUpIcon />
+            </button>
+            <button
+              type="button"
+              :aria-pressed="turn.rating === 'down'"
+              aria-label="回答没有帮助"
+              @click="submitFeedback(turn, 'down')"
+            >
+              <HandThumbDownIcon />
+            </button>
+          </div>
+
+          <p v-if="turn.warning" class="agent-warning" role="status">
+            {{ turn.warning }}
+          </p>
+
+          <div
+            v-if="turn === activeTurn && (stage === 'connecting' || stage === 'generating')"
+            class="agent-live-status"
+          >
+            <span class="agent-spinner"></span>
+            <span>{{ stageLabels[stage] }}</span>
+          </div>
+
+          <section v-if="visibleCitations(turn).length" class="agent-citations">
+            <div class="agent-citation-heading">
+              <strong>参考热点 {{ visibleCitations(turn).length }}</strong>
+              <span></span>
+            </div>
             <a
-              v-if="safeTopicUrl"
-              :href="safeTopicUrl"
+              v-for="(citation, index) in visibleCitations(turn)"
+              :key="citation.source_id || citation.url || citation.title"
+              :href="safeExternalUrl(citation.url) || undefined"
               target="_blank"
               rel="noopener noreferrer nofollow"
+              class="agent-citation"
+              @click="trackCitationClick(citation, index)"
             >
-              {{ topicContext.title }}
+              <strong>{{ citation.platform || '热点来源' }}</strong>
+              <span>{{ citation.title || citation.url }}</span>
             </a>
-            <strong v-else>{{ topicContext.title }}</strong>
-          </div>
-          <button
-            type="button"
-            class="agent-context-remove"
-            :aria-label="ui('移除热点上下文', 'Remove topic')"
-            @click="removeTopicContext"
-          >
-            <XMarkIcon />
-          </button>
-        </section>
+          </section>
 
-        <section ref="conversationElement" class="agent-conversation">
-          <div v-if="!turns.length" class="agent-empty">
-            <MagnifyingGlassIcon />
-            <h3>{{ ui('从热点开始提问', 'Ask about a trending topic') }}</h3>
-            <p>
-              {{
-                ui(
-                  '我会从已收录的热点和新闻来源中检索、阅读并整理回答。',
-                  'I’ll search HotDay’s rankings and news sources and summarize what I find.',
-                )
-              }}
-            </p>
-            <button type="button" @click="pickSuggestion('today_hot', dailyQuestion)">
-              {{ dailyQuestion }}
-            </button>
-            <button type="button" @click="pickSuggestion('compare_platforms', compareQuestion)">
-              {{ ui('对比不同平台的热门话题', 'Compare trends across platforms') }}
+          <div v-if="turn.error" class="agent-error" role="alert">
+            <strong>没有完成这次回答</strong>
+            <span>{{ turn.error }}</span>
+            <button v-if="stage === 'error'" type="button" @click="retry">
+              <ArrowPathIcon />
+              重新尝试
             </button>
           </div>
 
-          <article v-for="turn in turns" :key="turn.id" class="agent-turn">
-            <div class="agent-user-row">
-              <p>{{ turn.question }}</p>
-              <time>{{ formatTime(turn.askedAt) }}</time>
-            </div>
+          <p v-else-if="turn.incomplete && stage === 'stopped'" class="agent-stopped">
+            已停止生成，已收到的内容会保留。
+          </p>
+        </article>
+      </section>
 
-            <ol v-if="turn === activeTurn && visibleSteps.length" class="agent-steps">
-              <li
-                v-for="(step, stepIndex) in visibleSteps"
-                :key="`${step.stage}-${stepIndex}`"
-                :data-state="step.state"
-              >
-                <span class="agent-step-marker">
-                  <CheckIcon v-if="step.state === 'complete'" />
-                  <span v-else-if="step.state === 'active'" class="agent-spinner"></span>
-                </span>
-                <span>{{ step.label }}</span>
-              </li>
-            </ol>
-
-            <section v-if="turn.executionItems.length" class="agent-execution">
-              <button
-                type="button"
-                class="agent-execution-toggle"
-                :aria-expanded="turn.executionExpanded"
-                @click="turn.executionExpanded = !turn.executionExpanded"
-              >
-                <span class="agent-execution-symbol">&gt;_</span>
-                <span class="agent-execution-title">
-                  <strong>{{ ui('执行详情', 'Activity') }}</strong>
-                  <small>{{ executionSummary(turn) }}</small>
-                </span>
-                <ChevronDownIcon :data-open="turn.executionExpanded" />
-              </button>
-
-              <div v-if="turn.executionExpanded" class="agent-execution-list">
-                <article
-                  v-for="item in turn.executionItems"
-                  :key="`${item.kind}-${item.id}`"
-                  class="agent-execution-item"
-                  :data-status="item.status"
-                >
-                  <span class="agent-execution-marker">
-                    <span v-if="item.status === 'running'" class="agent-spinner"></span>
-                    <CheckIcon v-else-if="item.status === 'completed'" />
-                    <span v-else>—</span>
-                  </span>
-                  <div>
-                    <strong>{{ item.label }}</strong>
-                    <p v-if="item.kind === 'reasoning' && item.text">{{ item.text }}</p>
-                    <p v-else-if="item.detail">{{ item.detail }}</p>
-                    <small v-if="item.summary">
-                      {{ item.summary }}
-                      <template v-if="item.durationMs !== undefined">
-                        · {{ item.durationMs }}ms
-                      </template>
-                    </small>
-                  </div>
-                </article>
-              </div>
-            </section>
-
-            <div v-if="turn.answer" class="agent-answer">
-              <div class="agent-answer-markdown" v-html="renderAnswer(turn.answer)"></div>
-              <span
-                v-if="turn === activeTurn && stage === 'generating'"
-                class="agent-cursor"
-              ></span>
-            </div>
-
-            <div
-              v-if="turn.answer && isTurnFinalized(turn)"
-              class="agent-feedback"
-              role="group"
-              :aria-label="ui('回答反馈', 'Rate this response')"
-            >
-              <button
-                type="button"
-                :aria-pressed="turn.rating === 'up'"
-                :aria-label="ui('回答有帮助', 'Helpful')"
-                @click="submitFeedback(turn, 'up')"
-              >
-                <HandThumbUpIcon />
-              </button>
-              <button
-                type="button"
-                :aria-pressed="turn.rating === 'down'"
-                :aria-label="ui('回答没有帮助', 'Not helpful')"
-                @click="submitFeedback(turn, 'down')"
-              >
-                <HandThumbDownIcon />
-              </button>
-            </div>
-
-            <p v-if="turn.warning" class="agent-warning" role="status">
-              {{ turn.warning }}
-            </p>
-
-            <div
-              v-if="turn === activeTurn && (stage === 'connecting' || stage === 'generating')"
-              class="agent-live-status"
-            >
-              <span class="agent-spinner"></span>
-              <span>{{ stageLabels[stage] }}</span>
-            </div>
-
-            <section v-if="visibleCitations(turn).length" class="agent-citations">
-              <div class="agent-citation-heading">
-                <strong>{{ ui('参考热点', 'Sources') }} {{ visibleCitations(turn).length }}</strong>
-                <span></span>
-              </div>
-              <a
-                v-for="(citation, index) in visibleCitations(turn)"
-                :key="citation.source_id || citation.url || citation.title"
-                :href="safeExternalUrl(citation.url) || undefined"
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                class="agent-citation"
-                @click="trackCitationClick(citation, index)"
-              >
-                <strong>{{ citation.platform || ui('热点来源', 'Source') }}</strong>
-                <span>{{ citation.title || citation.url }}</span>
-              </a>
-            </section>
-
-            <div v-if="turn.error" class="agent-error" role="alert">
-              <strong>{{ ui('没有完成这次回答', 'The response is incomplete') }}</strong>
-              <span>{{ turn.error }}</span>
-              <button v-if="stage === 'error'" type="button" @click="retry">
-                <ArrowPathIcon />
-                {{ ui('重新尝试', 'Try again') }}
-              </button>
-            </div>
-
-            <p v-else-if="turn.incomplete && stage === 'stopped'" class="agent-stopped">
-              {{
-                ui(
-                  '已停止生成，已收到的内容会保留。',
-                  'Stopped. The partial response is still here.',
-                )
-              }}
-            </p>
-          </article>
-        </section>
-
-        <footer class="agent-composer-wrap">
-          <div
-            v-if="sourcePickerOpen"
-            ref="sourcePickerElement"
-            class="agent-source-picker"
-            role="dialog"
-            :aria-label="ui('选择查询来源', 'Choose sources')"
-          >
-            <header>
-              <strong>{{ ui('查询来源', 'Sources') }}</strong>
-              <button type="button" @click="selectAllSources">
-                {{ ui('全部选择', 'Select all') }}
-              </button>
-            </header>
-            <div class="agent-source-search">
-              <MagnifyingGlassIcon aria-hidden="true" />
+      <footer class="agent-composer-wrap">
+        <div
+          v-if="sourcePickerOpen"
+          ref="sourcePickerElement"
+          class="agent-source-picker"
+          role="dialog"
+          aria-label="选择查询来源"
+        >
+          <header>
+            <strong>查询来源</strong>
+            <button type="button" @click="selectAllSources">全部选择</button>
+          </header>
+          <div class="agent-source-search">
+            <MagnifyingGlassIcon aria-hidden="true" />
+            <input
+              ref="sourceSearchElement"
+              v-model="sourceSearch"
+              type="search"
+              placeholder="搜索来源"
+              aria-label="搜索查询来源"
+            />
+          </div>
+          <p v-if="sourceError" class="agent-source-error">{{ sourceError }}</p>
+          <div v-else class="agent-source-list">
+            <label v-for="source in filteredSources" :key="source">
               <input
-                ref="sourceSearchElement"
-                v-model="sourceSearch"
-                type="search"
-                :placeholder="ui('搜索来源', 'Search sources')"
-                :aria-label="ui('搜索查询来源', 'Search available sources')"
+                type="checkbox"
+                :checked="selectedSources.includes(source)"
+                @change="toggleSource(source)"
               />
-            </div>
-            <p v-if="sourceError" class="agent-source-error">{{ sourceError }}</p>
-            <div v-else class="agent-source-list">
-              <label v-for="source in filteredSources" :key="source">
-                <input
-                  type="checkbox"
-                  :checked="selectedSources.includes(source)"
-                  @change="toggleSource(source)"
-                />
-                <span>{{ sourceLabels[source] || source }}</span>
-              </label>
-              <p v-if="!filteredSources.length" class="agent-source-empty">
-                {{ ui('没有匹配的来源', 'No matching sources') }}
-              </p>
-            </div>
+              <span>{{ sourceLabels[source] || source }}</span>
+            </label>
+            <p v-if="!filteredSources.length" class="agent-source-empty">没有匹配的来源</p>
           </div>
+        </div>
 
-          <span class="sr-only" role="status">{{
-            stage === 'idle' ? '' : stageLabels[stage]
-          }}</span>
-          <div class="agent-composer" :data-running="isRunning">
-            <textarea
-              ref="inputElement"
-              v-model="draft"
-              rows="1"
-              :placeholder="
-                isRunning
-                  ? stageLabels[stage]
-                  : ui('继续追问…', turns.length ? 'Ask a follow-up…' : 'Ask a question…')
-              "
-              :disabled="isRunning"
-              :aria-label="ui('向热点助手提问', 'Ask HotDay AI')"
-              @keydown="handleComposerKeydown"
-            ></textarea>
-            <div class="agent-composer-actions">
-              <button
-                ref="sourceButtonElement"
-                type="button"
-                class="agent-source-button"
-                :aria-expanded="sourcePickerOpen"
-                @click="toggleSourcePicker"
-              >
-                <MagnifyingGlassIcon />
-                <span>{{ sourceSummary }}</span>
-                <ChevronDownIcon />
-              </button>
-              <button
-                v-if="isRunning"
-                type="button"
-                class="agent-primary-action agent-stop"
-                @click="stopGeneration"
-              >
-                <StopIcon />
-                <span>{{ ui('停止', 'Stop') }}</span>
-              </button>
-              <button
-                v-else
-                type="button"
-                class="agent-primary-action"
-                :disabled="!canSend"
-                :aria-label="ui('发送', 'Send')"
-                @click="send"
-              >
-                <PaperAirplaneIcon />
-              </button>
-            </div>
+        <span class="sr-only" role="status">{{ stage === 'idle' ? '' : stageLabels[stage] }}</span>
+        <div class="agent-composer" :data-running="isRunning">
+          <textarea
+            ref="inputElement"
+            v-model="draft"
+            rows="1"
+            :placeholder="isRunning ? stageLabels[stage] : '继续追问…'"
+            :disabled="isRunning"
+            aria-label="向热点助手提问"
+            @keydown="handleComposerKeydown"
+          ></textarea>
+          <div class="agent-composer-actions">
+            <button
+              ref="sourceButtonElement"
+              type="button"
+              class="agent-source-button"
+              :aria-expanded="sourcePickerOpen"
+              @click="toggleSourcePicker"
+            >
+              <MagnifyingGlassIcon />
+              <span>{{ sourceSummary }}</span>
+              <ChevronDownIcon />
+            </button>
+            <button
+              v-if="isRunning"
+              type="button"
+              class="agent-primary-action agent-stop"
+              @click="stopGeneration"
+            >
+              <StopIcon />
+              <span>停止</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="agent-primary-action"
+              :disabled="!canSend"
+              aria-label="发送"
+              @click="send"
+            >
+              <PaperAirplaneIcon />
+            </button>
           </div>
-        </footer>
-      </template>
+        </div>
+      </footer>
     </dialog>
   </Transition>
 </template>
@@ -1469,9 +986,7 @@ defineExpose({ open, openForTopic })
   font-size: 14px;
   font-weight: 700;
   box-shadow: 0 3px 12px rgb(0 0 0 / 16%);
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease;
+  transition: transform 160ms ease, box-shadow 160ms ease;
 }
 
 .agent-launcher:hover {
@@ -2126,13 +1641,7 @@ defineExpose({ open, openForTopic })
   background: transparent;
   color: #111;
   padding: 2px 3px 8px;
-  font:
-    14px/1.55 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    monospace;
+  font: 14px/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .agent-composer textarea::placeholder {
@@ -2155,13 +1664,7 @@ defineExpose({ open, openForTopic })
   background: transparent;
   color: #444;
   padding: 7px 4px;
-  font:
-    12px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    monospace;
+  font: 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .agent-source-button svg {
@@ -2206,13 +1709,7 @@ defineExpose({ open, openForTopic })
   gap: 6px;
   background: #fff;
   color: #111;
-  font:
-    13px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    monospace;
+  font: 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .agent-stop svg {
@@ -2247,13 +1744,7 @@ defineExpose({ open, openForTopic })
   border: 0;
   background: transparent;
   color: #555;
-  font:
-    11px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    monospace;
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   text-decoration: underline;
 }
 
@@ -2281,13 +1772,7 @@ defineExpose({ open, openForTopic })
   outline: 0;
   background: transparent;
   color: inherit;
-  font:
-    12px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    monospace;
+  font: 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .agent-source-search input::placeholder {
@@ -2504,573 +1989,6 @@ defineExpose({ open, openForTopic })
   .agent-spinner,
   .agent-cursor {
     animation: none;
-  }
-}
-</style>
-
-<style>
-/* The full-height desk floats over the reader without changing its grid. */
-.ed-assistant.agent-panel {
-  -webkit-font-smoothing: antialiased;
-  --surface: #fffefc;
-  --wash: #f0eee8;
-  --rhythm: 22px;
-  --block: 36px;
-  --desk: clamp(374px, 42vw, 496px);
-  inset: 0 0 0 auto;
-  width: var(--desk);
-  min-width: 0;
-  height: 100dvh;
-  padding: 30px 32px;
-  border: 0;
-  border-left: 1px solid var(--rule);
-  box-shadow: none;
-  border-radius: 0;
-  background: var(--surface);
-  color: var(--ink);
-  font:
-    400 16px/26px 'Noto Sans SC',
-    sans-serif;
-  overflow-wrap: anywhere;
-}
-.dark .ed-assistant {
-  --ink: #f4f1ea;
-  --surface: #242422;
-  --rule: #403f3b;
-  --wash: #33332e;
-  --paper: #181917;
-  --muted: #bdb9b1;
-  --accent: #ff927a;
-  --grey: #aba89f;
-}
-.ed-assistant img {
-  flex: none;
-}
-.ed-assistant button:focus-visible {
-  outline: 2px solid var(--accent);
-}
-.ed-assistant button:focus-visible,
-.ed-assistant a:focus-visible {
-  border-radius: 3px;
-}
-.ed-assistant .ed-heading button::before,
-.ed-assistant .ed-feedback button::before,
-.ed-assistant .ed-send::before {
-  content: '';
-  position: absolute;
-  inset: -3px;
-}
-.ed-assistant .ed-send::before {
-  inset: -5px;
-}
-.ed-assistant .ed-source-list input {
-  cursor: pointer;
-}
-.ed-assistant .ed-back::before {
-  inset: 0 -7px 0 -12px;
-}
-.ed-assistant .ed-close::before {
-  inset: 0 -10px 0 -4px;
-}
-.ed-assistant .ed-composer textarea:focus-visible,
-.ed-assistant .ed-search input:focus-visible {
-  caret-color: var(--accent);
-}
-.ed-assistant .ed-turn + .ed-turn {
-  border-top: 1px solid var(--rule);
-}
-.ed-assistant .ed-topic-line {
-  height: auto;
-  min-height: 24px;
-}
-.ed-assistant .ed-topic-line button {
-  height: 24px;
-  padding: 4px 10px;
-}
-.ed-assistant .ed-topic-line span {
-  min-width: 0;
-}
-.ed-assistant .ed-error + p {
-  word-break: break-word;
-}
-.ed-assistant .ed-source-list label {
-  min-height: 44px;
-  height: auto;
-}
-.dark .ed-assistant .ed-progress img,
-.dark .ed-assistant .ed-search img,
-.dark .ed-assistant .ed-topic-line img {
-  filter: brightness(1.8);
-}
-
-.ed-assistant img.ed-night,
-.dark .ed-assistant img:has(+ .ed-night) {
-  display: none;
-}
-.dark .ed-assistant img.ed-night {
-  display: block;
-}
-.ed-assistant button,
-.ed-assistant a {
-  transition: color 140ms;
-}
-.ed-assistant button:hover:not(:disabled),
-.ed-assistant a:hover {
-  color: var(--accent);
-}
-.ed-assistant button {
-  position: relative;
-  text-align: left;
-}
-.ed-assistant button:focus-visible,
-.ed-assistant a:focus-visible {
-  outline-offset: -1px;
-}
-.ed-assistant h3 {
-  font: 700 20px/30px var(--serif);
-}
-.ed-heading,
-.ed-heading button,
-.ed-intro button,
-.ed-topic-line,
-.ed-progress li,
-.ed-toggle,
-.ed-error,
-.ed-feedback,
-.ed-picker,
-.ed-send,
-.ed-composer > div,
-.ed-sources header,
-.ed-source-list label,
-.ed-search,
-.ed-citations a,
-.ed-citations small {
-  display: flex;
-  align-items: center;
-}
-.ed-heading {
-  flex-shrink: 0;
-  height: 49px;
-  gap: 8px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--rule);
-  font-size: 14px;
-  line-height: 22px;
-}
-.ed-heading h2 {
-  font: 900 23px/34px var(--serif);
-  color: var(--ink);
-  margin-right: auto;
-}
-.ed-heading button {
-  height: 44px;
-  gap: 8px;
-}
-.ed-heading .ed-back {
-  display: none;
-}
-.ed-scroll {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-.ed-intro,
-.ed-turn,
-.ed-topic,
-.ed-progress,
-.ed-citations,
-.ed-sources,
-.ed-foot,
-.ed-composer,
-.ed-log {
-  display: flex;
-  flex-direction: column;
-}
-.ed-intro,
-.ed-turn,
-.ed-topic {
-  gap: var(--rhythm);
-  padding-block: var(--block);
-}
-.ed-intro {
-  padding-top: 100px;
-}
-.ed-intro h3 {
-  font: 900 31px/46px var(--serif);
-}
-.ed-intro p,
-.ed-topic p,
-.ed-turn > p:not(.ed-question) {
-  color: var(--muted);
-}
-.ed-topic p,
-.ed-turn > p:not(.ed-question) {
-  font-size: 15px;
-  line-height: 24px;
-}
-.ed-intro > div {
-  border-bottom: 1px solid var(--rule);
-}
-.ed-intro button {
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-height: 53px;
-  border-top: 1px solid var(--rule);
-}
-.ed-topic > div,
-.ed-question,
-.ed-log {
-  background: var(--wash);
-  border-radius: 8px;
-  padding: 14px 16px;
-}
-.ed-topic > div {
-  padding-block: 16px;
-}
-.ed-topic-line {
-  height: 24px;
-  gap: 8px;
-  justify-content: space-between;
-  color: var(--accent);
-  font-size: 14px;
-  line-height: 22px;
-  white-space: pre-wrap;
-  margin-bottom: 8px;
-}
-.ed-topic-line button {
-  padding: 10px;
-  margin-right: -10px;
-}
-.ed-topic strong,
-.ed-topic a {
-  font-weight: 500;
-}
-.ed-progress,
-.ed-progress ol {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.ed-progress li {
-  height: 34px;
-  gap: 12px;
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 24px;
-}
-.ed-progress li span {
-  color: var(--grey);
-  font-size: 14px;
-  line-height: 22px;
-}
-.ed-progress li[aria-current],
-.ed-progress li[aria-current] span {
-  color: var(--accent);
-}
-.ed-turn hr {
-  border-color: var(--rule);
-}
-.ed-outline {
-  align-self: start;
-  padding-inline: 18px;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  height: 42px;
-  flex: none;
-  font-size: 15px;
-  line-height: 24px;
-}
-.ed-error {
-  min-height: 36px;
-  gap: 10px;
-}
-.ed-toggle {
-  height: 24px;
-  color: var(--muted);
-  gap: 8px;
-  font-size: 14px;
-  line-height: 22px;
-}
-.ed-toggle > span:not(.ed-icon) {
-  margin-inline: 7px;
-}
-.ed-toggle[aria-expanded='true'] .ed-icon:last-child {
-  transform: rotate(180deg);
-}
-.ed-log {
-  margin-top: 12px;
-  gap: 12px;
-  font-size: 14px;
-  line-height: 22px;
-}
-.ed-log p,
-.ed-question {
-  white-space: pre-wrap;
-}
-.ed-answer {
-  overflow-x: auto;
-}
-.ed-answer > :not(:first-child) {
-  margin-top: var(--rhythm);
-}
-.ed-answer :is(h1, h2, h3, h4, h5, h6) {
-  font: 700 20px/30px var(--serif);
-}
-.ed-answer :is(ul, ol) {
-  padding-left: 20px;
-  list-style: revert;
-}
-.ed-answer :is(th, td) {
-  padding: 8px;
-  border: 1px solid var(--rule);
-}
-.ed-answer pre {
-  white-space: pre-wrap;
-}
-.ed-citations {
-  gap: 10px;
-}
-.ed-citations h4 {
-  font-size: 14px;
-  line-height: 22px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--rule);
-  padding-bottom: 10px;
-}
-.ed-citations a {
-  justify-content: space-between;
-  min-height: 32px;
-  gap: 12px;
-  font-size: 15px;
-  line-height: 24px;
-}
-.ed-citations small {
-  flex: none;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 22px;
-  max-width: 44%;
-}
-.ed-feedback {
-  height: 26px;
-  gap: 14px;
-}
-.ed-feedback button {
-  padding-block: 10px;
-}
-.ed-feedback button[aria-pressed='true'] {
-  background: var(--wash);
-  border-radius: 4px;
-  box-shadow: 0 0 0 4px var(--wash);
-}
-.ed-foot {
-  position: relative;
-  flex: none;
-  gap: 8px;
-}
-.ed-foot > p {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 20px;
-  text-align: center;
-}
-.ed-composer,
-.ed-sources {
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  background: var(--surface);
-  font-size: 15px;
-  line-height: 24px;
-}
-.ed-composer {
-  padding: 14px 16px;
-  gap: 16px;
-}
-.ed-composer > div,
-.ed-sources header,
-.ed-source-list label {
-  justify-content: space-between;
-}
-.ed-composer > div {
-  height: 36px;
-}
-.ed-composer textarea,
-.ed-search input {
-  width: 100%;
-  color: inherit;
-  background: transparent;
-  resize: none;
-  outline: 0;
-  border: 0;
-  padding: 0;
-}
-.ed-composer textarea {
-  height: 24px;
-  max-height: 108px;
-  field-sizing: content;
-  min-height: 24px;
-  display: block;
-}
-@supports (field-sizing: content) {
-  .ed-composer textarea {
-    height: auto;
-  }
-}
-.ed-composer textarea::placeholder,
-.ed-search input::placeholder {
-  color: var(--grey);
-  opacity: 1;
-}
-.ed-composer textarea:focus-visible,
-.ed-search input:focus-visible {
-  box-shadow: none;
-}
-.ed-picker {
-  height: 40px;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 22px;
-  white-space: pre-wrap;
-}
-.ed-send {
-  border-radius: 50%;
-  width: 34px;
-  height: 34px;
-  background: var(--ink);
-  justify-content: center;
-}
-.ed-send:disabled {
-  cursor: default;
-}
-.ed-sources {
-  position: absolute;
-  inset: auto 0 calc(100% + 16px);
-  padding: 18px;
-  gap: 12px;
-  max-height: calc(100dvh - 266px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  z-index: 1;
-}
-.ed-sources header button {
-  color: var(--accent);
-}
-.ed-search {
-  background: var(--wash);
-  gap: 8px;
-  padding-inline: 12px;
-  min-height: 42px;
-  border-radius: 6px;
-}
-.ed-search input {
-  height: 42px;
-  min-width: 0;
-}
-.ed-source-list {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-  height: 265px;
-}
-.ed-source-list label {
-  height: 44px;
-  gap: 10px;
-  cursor: pointer;
-}
-.ed-source-list label:first-child {
-  height: 45px;
-  border-bottom: 1px solid var(--rule);
-}
-.ed-source-list input {
-  appearance: none;
-  background: none;
-  border: 1px solid var(--grey);
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  flex: none;
-}
-.ed-source-list input:checked {
-  background: #ac321d url('./agent-art/checked.svg') center no-repeat;
-  border-color: #ac321d;
-}
-@media (max-width: 760px) {
-  .ed-composer textarea,
-  .ed-search input {
-    font-size: 16px;
-  }
-  .ed-assistant.agent-panel {
-    --rhythm: 18px;
-    --block: 24px;
-    inset: 0;
-    width: 100%;
-    border: 0;
-    background: var(--paper);
-    padding: 16px 20px max(16px, env(safe-area-inset-bottom));
-  }
-  .ed-heading {
-    gap: 10px;
-  }
-  .ed-heading h2 {
-    font: 700 20px/30px var(--serif);
-  }
-  .ed-heading .ed-back {
-    display: flex;
-  }
-  .ed-heading .ed-close {
-    display: none;
-  }
-  .ed-intro {
-    padding-top: 96px;
-  }
-  .ed-intro h3 {
-    font-size: 23px;
-    line-height: 34px;
-  }
-  .ed-intro button {
-    min-height: 63px;
-  }
-}
-@media (max-height: 615px) {
-  .ed-intro {
-    padding-top: 18px;
-  }
-  .ed-sources {
-    max-height: calc(100dvh - 168px);
-    padding: 10px;
-    gap: 5px;
-  }
-  .ed-source-list {
-    flex: none;
-    max-height: none;
-  }
-}
-@media (min-width: 761px) {
-  .ed-assistant.agent-panel {
-    box-shadow: -12px 0 32px rgb(25 24 21 / 10%);
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ed-assistant.agent-panel-enter-active {
-    transition: transform 210ms cubic-bezier(0.2, 0.75, 0.3, 1);
-  }
-  .ed-assistant.agent-panel-leave-active {
-    transition: transform 160ms ease-in;
-    pointer-events: none;
-  }
-  .ed-assistant.agent-panel-enter-from,
-  .ed-assistant.agent-panel-leave-to {
-    transform: translateX(calc(100% + 48px));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ed-assistant.agent-panel {
-    transition: none;
   }
 }
 </style>

@@ -37,6 +37,8 @@ config.py
 # 运行时生成物
 rss_feed*.xml
 *.log
+/.venv-press/
+/.press-local/
 
 # 测试残留
 test-results/
