@@ -225,16 +225,7 @@ function ready() {
         {{ text('试读本期', 'Preview') }}
       </button>
       <button
-        v-else-if="viewer && !detail"
-        class="logout"
-        :disabled="loggingOut"
-        data-action="logout"
-        @click="logout"
-      >
-        {{ text('退出登录', 'Sign out') }}
-      </button>
-      <button
-        v-else-if="viewer && detail !== 'devices'"
+        v-else-if="viewer && detail && detail !== 'devices'"
         class="utility read-now"
         data-action="preview"
         @click="navigate('/read')"
@@ -277,17 +268,23 @@ function ready() {
         <ReaderLogin ref="login" :plan="current.plan" @signed-in="reset()" />
       </div>
       <template v-else-if="viewer">
-        <p v-if="failed" role="alert">
-          {{ text('未能退出，请重试。', 'Sign out failed. Try again.') }}
-        </p>
-        <ReaderOverview
-          v-if="!detail"
-          :session="viewer"
-          :sync-state="syncState"
-          @settings="emit('settings', $event)"
-          @open="open"
-          @retry-sync="emit('retrySync')"
-        />
+        <template v-if="!detail">
+          <ReaderOverview
+            :session="viewer"
+            :sync-state="syncState"
+            @settings="emit('settings', $event)"
+            @open="open"
+            @retry-sync="emit('retrySync')"
+          />
+          <footer class="sign-out">
+            <p v-if="failed" role="alert">
+              {{ text('未能退出，请重试。', 'Sign out failed. Try again.') }}
+            </p>
+            <button class="logout" :disabled="loggingOut" data-action="logout" @click="logout">
+              {{ loggingOut ? text('正在退出…', 'Signing out…') : text('退出登录', 'Sign out') }}
+            </button>
+          </footer>
+        </template>
         <ReaderDevices
           v-else-if="detail === 'devices'"
           :session="viewer"
@@ -418,6 +415,16 @@ function ready() {
   margin-top: 18px;
   gap: 8px;
   justify-content: center;
+}
+.sign-out {
+  border-top: 1px solid var(--rule);
+  margin-top: 6px;
+  padding-top: 6px;
+  text-align: center;
+}
+.sign-out button {
+  min-height: 44px;
+  padding-inline: 18px;
 }
 .logout,
 .loading {

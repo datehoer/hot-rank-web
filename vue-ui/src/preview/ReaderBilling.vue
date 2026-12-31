@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { pressRequest, statusCode, useIssueText, useReaderTask } from './newsletter'
+import { pressRequest, statusCode, useReaderTask } from './newsletter'
 import { useReaderText } from './readerText'
-import { dollars, openCheckout, paidPlan, type Offer, type Plan } from './checkout'
+import {
+  billingDate,
+  billingPrice,
+  openCheckout,
+  paidPlan,
+  type Offer,
+  type Plan,
+} from './checkout'
 import { accountRequest, updateAccount, type Account, type Membership } from './readerAccount'
 import SubscriptionPlans from './SubscriptionPlans.vue'
 import TestCard from './TestCard.vue'
@@ -24,8 +31,7 @@ const emit = defineEmits<{
   scrollTop: []
   planChange: [plan?: Offer]
 }>()
-const { text } = useReaderText()
-const { date } = useIssueText()
+const { text, en } = useReaderText()
 const { busy: working, error, run } = useReaderTask()
 const leaving = ref(false)
 const operation = ref<'status' | 'checkout' | 'abandon' | 'renewal'>('status')
@@ -69,7 +75,29 @@ const mismatch = computed(
 )
 const allowSample = computed(() => props.canReceive && !props.claimed)
 const trial = computed(() => member.value?.status === 'trialing')
-const period = computed(() => (member.value?.period_end ? date(member.value.period_end) : ''))
+const period = computed(() =>
+  member.value?.period_end ? billingDate(member.value.period_end, en.value) : '',
+)
+const renewalPrompt = computed(() => {
+  const m = member.value
+  if (!m) return ''
+  const end = m.tier === 'pro' && period.value
+  if (m.cancel_at_period_end) {
+    if (!m.plan) return text('确认恢复自动续费？', 'Resume auto-renewal?')
+    const rate = price(m.plan)
+    return end
+      ? text(
+          `确认恢复自动续费？从 ${end} 起模拟续费，${rate}。`,
+          `Resume test renewal at ${rate} starting on ${end}?`,
+        )
+      : text(`确认恢复自动续费？模拟续费价格为${rate}。`, `Resume test renewal at ${rate}?`)
+  }
+  if (!end) return text('确认关闭自动续费？', 'Turn off auto-renewal?')
+  return text(
+    `关闭后，${trial.value ? '免费试用' : '会员权益'}保留至 ${end}，到期不再续费。`,
+    `Turn off renewal? Your ${trial.value ? 'trial' : 'membership'} will end on ${end}.`,
+  )
+})
 const receipt = ref(props.returning === 'success')
 const verifyingReturn = ref(receipt.value)
 const pending = computed(() => !!member.value?.pending)
@@ -77,10 +105,7 @@ let mounted = true
 let refresh: number | undefined
 let checks = 0
 function price(plan: Plan) {
-  return (
-    dollars(member.value!.prices[plan]) +
-    (plan === 'month' ? text(' / 月', ' / month') : text(' / 年', ' / year'))
-  )
+  return billingPrice(plan, member.value!.prices, en.value)
 }
 async function confirmRenewal(show: boolean) {
   confirming.value = show
@@ -374,37 +399,45 @@ onBeforeUnmount(() => {
       </template>
       <template v-else>
         <div class="plan-summary" role="status">
-          <strong v-if="trial && member.tier === 'pro'">{{
-            text('本期 $0', '$0 this period')
-          }}</strong>
-          <strong v-else-if="member.plan">{{ price(member.plan) }}</strong>
-          <span class="accent">
-            {{
-              member.tier === 'free' && ['active', 'trialing'].includes(member.status)
-                ? text('本期已结束，等待更新', 'Period ended, awaiting update')
-                : receipt && member.status === 'active'
-                  ? text('测试付款成功', 'Test payment complete')
-                  : labels[member.status]
-            }}
-          </span>
+          <strong v-if="trial && member.tier === 'pro'">{{ labels.trialing }}</strong>
+          <template v-else>
+            <strong v-if="member.plan">{{ price(member.plan) }}</strong>
+            <span class="accent">
+              {{
+                member.tier === 'free' && ['active', 'trialing'].includes(member.status)
+                  ? text('本期已结束，等待更新', 'Period ended, awaiting update')
+                  : receipt && member.status === 'active'
+                    ? text('测试付款成功', 'Test payment complete')
+                    : labels[member.status]
+              }}
+            </span>
+          </template>
         </div>
         <template v-if="canRenew">
           <div class="renewal" v-if="member.tier === 'pro'">
             <p v-if="trial && period">{{ text('试用至 ', 'Trial ends ') + period }}</p>
-            <p v-if="member.cancel_at_period_end">
+            <p v-if="trial && member.cancel_at_period_end">
+              {{
+                text(
+                  '自动续费已关闭，试用结束后不会扣款。',
+                  'Auto-renewal is off. No charge after the trial.',
+                )
+              }}
+            </p>
+            <p v-else-if="member.cancel_at_period_end">
               {{ text('自动续费已关闭。', 'Auto-renewal is off.') }}
               {{
-                trial
-                  ? text('试用结束后不会扣款。', 'No payment follows the trial.')
-                  : period
-                    ? text('会员可用至 ', 'Access until ') + period
-                    : text('会员可用至本期结束。', 'Access lasts until the end of this period.')
+                period
+                  ? text('会员可用至 ', 'Access until ') + period
+                  : text('会员可用至本期结束。', 'Access lasts until the end of this period.')
               }}
             </p>
             <p v-else-if="trial && member.plan">
               {{
-                text('到期后自动续费，', 'After the trial, renews automatically at ') +
-                price(member.plan)
+                text(
+                  `到期后自动续费，${price(member.plan)}（模拟）`,
+                  `After the trial, test renewal is ${price(member.plan)}.`,
+                )
               }}
             </p>
             <p v-else>
@@ -433,21 +466,13 @@ onBeforeUnmount(() => {
             }}
           </button>
           <template v-else>
-            <p role="status">
-              {{
-                member.cancel_at_period_end
-                  ? text('确认按原方案恢复自动续费？', 'Resume test renewal on the same plan?')
-                  : text(
-                      '关闭后，本期会员到期即结束。',
-                      'Stop renewal? Access continues until the end of the period.',
-                    )
-              }}
-            </p>
+            <p id="renewal-prompt" role="status">{{ renewalPrompt }}</p>
             <div class="action-row" @keydown.esc.stop="confirmRenewal(false)">
               <button
                 ref="confirmButton"
                 class="primary"
                 data-action="billing-confirm"
+                aria-describedby="renewal-prompt"
                 :aria-busy="busy && operation === 'renewal'"
                 :disabled="busy"
                 @click="update('renewal')"

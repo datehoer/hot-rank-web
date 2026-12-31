@@ -102,7 +102,9 @@ def test_login_preview_checkout_and_returning_member(store, inbox, width):
         expect(action(page, "open-subscription")).to_have_count(0)
         action(page, "account").click()
         expect(action(page, "choose-month")).to_have_count(0)
-        expect(action(page, "account-billing")).to_contain_text("HotDay Pro")
+        expect(dialog.locator(".identity")).to_contain_text("HotDay Pro")
+        expect(action(page, "account-billing")).to_contain_text("每年 $29.99")
+        expect(action(page, "account-mail")).to_contain_text("已开启")
         action(page, "account-billing").click()
         expect(page.locator("[data-billing]")).to_have_attribute("data-tier", "pro")
         action(page, "account-mail").click()
@@ -233,3 +235,77 @@ def test_paste_code_once_and_retry_network_failure(store, inbox):
         action(page, "login-retry").click()
         expect(action(page, "account")).to_be_visible()
         assert len(inbox.files()) == 1
+
+
+@pytest.mark.parametrize("width", [320, 390, 1440])
+def test_overview_distinguishes_trial_renewal_and_sample_delivery(store, inbox, width):
+    from .test_account_layout import check_dialog
+
+    with checkout_site(store, width) as (page, stripe, base):
+        en = width == 320
+        dialog = page.locator("dialog[open]")
+        page.goto(base + "/#live/manage")
+        sign_in(page, inbox)
+        bill = action(dialog, "account-billing")
+        mail = action(dialog, "account-mail")
+        identity = dialog.locator(".identity")
+        expect(identity).to_contain_text("Free reader" if en else "免费读者")
+        expect(mail).to_contain_text("Off" if en else "未开启")
+        expect(dialog.locator("header [data-action=logout]")).to_have_count(0)
+        expect(dialog.locator("footer [data-action=logout]")).to_be_visible()
+        bill.click()
+        action(dialog, "choose-year" if en else "choose-month").click()
+        action(dialog, "billing-checkout").click()
+        page.wait_for_url("https://checkout.stripe.com/**")
+        stripe.complete(status="trialing")
+        page.goto(stripe.form["success_url"])
+        action(dialog, "billing-cancel").wait_for()
+        mail.click()
+        action(dialog, "claim-sample").click()
+        expect(action(dialog, "unsubscribe")).to_have_attribute("aria-checked", "true")
+        expect(dialog).to_contain_text("Sample claimed" if en else "已领取样刊")
+        wait_for_mail(inbox, 2)
+        action(dialog, "dialog-back").click()
+        action(dialog, "dialog-back").click()
+        price = "$29.99/year" if en else "每月 $2.99"
+        trial = "Free trial" if en else "免费试用中"
+        expect(identity).to_contain_text(trial)
+        expect(bill).to_contain_text("Test mode" if en else "测试模式")
+        assert bill.evaluate("""el => {
+            const title = el.querySelector("strong").getBoundingClientRect()
+            const arrow = el.querySelector("svg").getBoundingClientRect()
+            return arrow.right > title.right && arrow.top >= title.top && arrow.bottom <= title.bottom
+        }""")
+        expect(bill).to_contain_text(price)
+        expect(bill).not_to_contain_text("$0")
+        expect(mail).to_contain_text("On" if en else "已开启")
+        expect(mail).not_to_contain_text("Sample claimed" if en else "已领取样刊")
+        expect(action(dialog, "layout-devices")).to_contain_text("1")
+        check_dialog(
+            dialog,
+            "account-billing",
+            "layout-following",
+            "layout-sort",
+            "layout-display",
+            "account-mail",
+            "layout-devices",
+            "logout",
+        )
+        bill.click()
+        action(dialog, "billing-cancel").click()
+        action(dialog, "billing-confirm").click()
+        action(dialog, "billing-resume").wait_for()
+        action(dialog, "dialog-back").click()
+        expect(identity).to_contain_text(trial)
+        expect(bill).to_contain_text("No further charges" if en else "不会扣款")
+        expect(bill).not_to_contain_text(price)
+        expect(mail).to_contain_text("On" if en else "已开启")
+        mail.click()
+        action(dialog, "unsubscribe").click()
+        action(dialog, "confirm-unsubscribe").click()
+        expect(action(dialog, "reactivate")).to_have_attribute("aria-checked", "false")
+        action(dialog, "dialog-back").click()
+        expect(mail).to_contain_text("Off" if en else "已关闭")
+        expect(bill).to_contain_text("No further charges" if en else "不会扣款")
+        assert len(stripe.checkouts) == 1
+        assert len(inbox.files()) == 2

@@ -684,8 +684,8 @@ function change(action: typeof current.value) {
               {{
                 reader.sample_claimed
                   ? text(
-                      '已领取样刊。更改偏好不会重复寄送。',
-                      'Sample claimed. Changes won’t send another copy.',
+                      '已领取样刊。Demo 不会每日发刊，更改偏好也不会重复寄送。',
+                      'Sample claimed. The demo sends no daily emails or repeat copies.',
                     )
                   : text(
                       'Demo 每个邮箱只寄一期样刊，不会每天发送。',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import {
   ArrowRightOnRectangleIcon,
   ComputerDesktopIcon,
@@ -24,7 +24,8 @@ const emit = defineEmits<{ logoutAll: [] }>()
 const { en, text } = useReaderText()
 const devices = shallowRef<Device[]>()
 const busy = ref(false)
-const failed = ref(false)
+const loadFailed = ref(false)
+const signOutFailed = ref(false)
 const target = shallowRef<Device | 'all'>()
 const cancelButton = ref<HTMLButtonElement>()
 const signOutAllButton = ref<HTMLButtonElement>()
@@ -65,7 +66,9 @@ function name(device: Device) {
     .filter((value) => value && value !== 'Unknown')
     .join(' · ')
   if (label) return label
-  return device.current ? text('此浏览器', 'This browser') : text('未知设备', 'Unknown device')
+  return devices.value
+    ? text('设备信息暂缺', 'Device details unavailable')
+    : text('此浏览器', 'This browser')
 }
 function icon(platform: string) {
   if (['Android', 'iOS'].includes(platform)) return DevicePhoneMobileIcon
@@ -96,7 +99,7 @@ async function ask(device: Device | 'all', event: MouseEvent) {
 }
 async function cancel() {
   if (busy.value) return
-  failed.value = false
+  signOutFailed.value = false
   target.value = undefined
   await nextTick()
   if (trigger?.isConnected) trigger.focus()
@@ -104,9 +107,35 @@ async function cancel() {
   trigger = undefined
 }
 
-async function update() {
-  if (busy.value) return
+// Background refreshes can only list sessions. Keep any open confirmation intact.
+async function refresh() {
+  if (busy.value || target.value) return
+  const owner = props.session.account_id
+  busy.value = true
+  try {
+    const result = await accountRequest<{ devices: Device[] }>('devices', {}, owner)
+    if (viewer.value?.account_id !== owner) return
+    devices.value = result.devices
+    loadFailed.value = false
+  } catch {
+    loadFailed.value = true
+  } finally {
+    busy.value = false
+  }
+}
+
+function refreshWhenVisible() {
+  if (!document.hidden) void refresh()
+}
+onMounted(() => {
+  void refresh()
+  document.addEventListener('visibilitychange', refreshWhenVisible)
+})
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshWhenVisible))
+
+async function confirmSignOut() {
   const selected = target.value
+  if (busy.value || !selected) return
   const owner = props.session.account_id
   busy.value = true
   try {
@@ -119,40 +148,68 @@ async function update() {
       }
       return
     }
-    const result = await accountRequest<{ devices: Device[] }>(
-      selected ? 'revoke' : 'devices',
-      selected ? { id: selected.id } : {},
-      owner,
-    )
-    if (props.session.account_id !== owner) return
-    failed.value = false
+    const result = await accountRequest<{ devices: Device[] }>('revoke', { id: selected.id }, owner)
+    if (viewer.value?.account_id !== owner) return
+    signOutFailed.value = false
     devices.value = result.devices
-    if (selected) {
-      target.value = undefined
-      trigger = undefined
-      await nextTick()
-      summary.value?.focus({ preventScroll: true })
-    }
+    target.value = undefined
+    trigger = undefined
+    await nextTick()
+    summary.value?.focus({ preventScroll: true })
   } catch {
-    failed.value = true
+    signOutFailed.value = true
   } finally {
     busy.value = false
   }
 }
-onMounted(update)
 </script>
 
 <template>
   <section class="devices" :aria-busy="busy">
+    <div class="list-tools">
+      <span v-if="loadFailed" role="alert">{{
+        devices
+          ? text('刷新失败，仍显示上次的列表。', 'Refresh failed. Showing the previous list.')
+          : text('无法读取设备列表。', 'Couldn’t load devices.')
+      }}</span>
+      <span v-else-if="devices" role="status">{{
+        text(
+          `共 ${devices.length} 个登录会话`,
+          devices.length === 1 ? '1 active session' : `${devices.length} active sessions`,
+        )
+      }}</span>
+      <span v-else role="status">{{ text('正在读取登录设备…', 'Loading devices…') }}</span>
+      <button
+        :data-action="loadFailed ? 'devices-retry' : 'devices-refresh'"
+        :disabled="busy || !!target"
+        @click="refresh"
+      >
+        {{
+          busy && !target
+            ? text('刷新中…', 'Refreshing…')
+            : loadFailed
+              ? text('重试', 'Retry')
+              : text('刷新列表', 'Refresh')
+        }}
+      </button>
+    </div>
+    <p class="hint">
+      {{
+        text(
+          '同一设备上的不同浏览器会分开显示。',
+          'Different browsers on the same device appear separately.',
+        )
+      }}
+    </p>
     <article v-for="device in rows" :key="device.id" :data-current="device.current">
       <header>
         <component :is="icon(device.platform)" aria-hidden="true" />
         <h3>{{ name(device) }}</h3>
-        <span v-if="device.current">{{ text('当前设备', 'This device') }}</span>
+        <span v-if="device.current">{{ text('当前登录', 'This session') }}</span>
         <button
           v-else
           data-action="device-revoke"
-          :disabled="busy || !!target"
+          :disabled="busy || loadFailed || !!target"
           :aria-label="
             text('退出 ', 'Sign out of ') + name(device) + ' · ' + date(device.signed_in_at)
           "
@@ -185,7 +242,7 @@ onMounted(update)
     <footer ref="summary" tabindex="-1">
       <template v-if="target">
         <p id="device-prompt" role="status">{{ prompt }}</p>
-        <p v-if="failed" role="alert" :class="{ retrying: busy }">
+        <p v-if="signOutFailed" role="alert" :class="{ retrying: busy }">
           {{ text('退出失败，请重试。', 'Sign-out failed. Try again.') }}
         </p>
         <div class="device-actions">
@@ -203,7 +260,7 @@ onMounted(update)
             data-action="device-confirm"
             :disabled="busy"
             aria-describedby="device-prompt"
-            @click="update"
+            @click="confirmSignOut"
           >
             {{ busy ? text('正在退出…', 'Signing out…') : text('确认退出', 'Sign out') }}
           </button>
@@ -219,34 +276,17 @@ onMounted(update)
           }}
         </p>
         <div class="device-actions">
-          <template v-if="failed">
-            <span role="alert">{{ text('无法读取设备列表。', 'Couldn’t load devices.') }}</span>
-            <button data-action="devices-retry" :disabled="busy" @click="update">
-              {{ busy ? text('正在重试…', 'Retrying…') : text('重试', 'Retry') }}
-            </button>
-          </template>
-          <span v-else-if="!devices" role="status">{{
-            text('正在读取登录设备…', 'Loading devices…')
-          }}</span>
-          <template v-else>
-            <span role="status">{{
-              text(
-                `已登录 ${devices.length} 台设备`,
-                devices.length === 1 ? '1 signed-in device' : `${devices.length} signed-in devices`,
-              )
-            }}</span>
-            <button
-              ref="signOutAllButton"
-              class="all"
-              data-action="device-logout-all"
-              :disabled="busy"
-              @click="ask('all', $event)"
-            >
-              <ArrowRightOnRectangleIcon aria-hidden="true" />{{
-                text('退出所有设备', 'Sign out everywhere')
-              }}
-            </button>
-          </template>
+          <button
+            ref="signOutAllButton"
+            class="all"
+            data-action="device-logout-all"
+            :disabled="busy || loadFailed || !devices"
+            @click="ask('all', $event)"
+          >
+            <ArrowRightOnRectangleIcon aria-hidden="true" />{{
+              text('退出所有设备', 'Sign out everywhere')
+            }}
+          </button>
         </div>
       </template>
     </footer>
@@ -260,14 +300,7 @@ onMounted(update)
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
-article {
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--rule);
-}
-article + article,
-footer {
-  padding-top: 16px;
-}
+.list-tools,
 header,
 .device-actions,
 .all {
@@ -275,6 +308,25 @@ header,
   align-items: center;
   gap: 10px;
   min-height: 44px;
+}
+.list-tools {
+  justify-content: space-between;
+}
+.list-tools button {
+  min-width: 5.5em;
+  text-align: right;
+}
+.hint {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--rule);
+}
+article {
+  padding: 10px 0 16px;
+  border-bottom: 1px solid var(--rule);
+}
+footer {
+  padding-top: 16px;
+  outline: none;
 }
 h3 {
   margin-right: auto;
@@ -313,7 +365,7 @@ dl {
 }
 dt,
 .note,
-.device-actions span {
+.hint {
   color: var(--muted);
 }
 .device-actions {
@@ -322,17 +374,11 @@ dt,
   flex-wrap: wrap;
   gap: 0 20px;
 }
-.device-actions span {
-  margin-right: auto;
-}
 .all {
   gap: 6px;
 }
 .all svg {
   width: 18px;
-}
-footer {
-  outline: none;
 }
 [role='alert'] {
   color: var(--accent);

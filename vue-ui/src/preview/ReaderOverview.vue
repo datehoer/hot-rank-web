@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
+  AdjustmentsHorizontalIcon,
   ArrowsUpDownIcon,
   BookmarkIcon,
   CheckIcon,
   ChevronRightIcon,
   ComputerDesktopIcon,
   EnvelopeIcon,
-  AdjustmentsHorizontalIcon,
   UserCircleIcon,
 } from '@heroicons/vue/24/outline'
-import { dollars } from './checkout'
-import type { Account } from './readerAccount'
-import { useIssueText } from './newsletter'
+import { billingDate, billingPrice } from './checkout'
+import { accountRequest, type Account } from './readerAccount'
 import { useReaderText } from './readerText'
 
 const props = defineProps<{
@@ -25,51 +24,112 @@ const emit = defineEmits<{
   retrySync: []
 }>()
 const { text, en } = useReaderText()
-const loginTime = computed(() =>
-  new Intl.DateTimeFormat(en.value ? 'en-GB' : 'zh-CN', {
-    year: 'numeric',
-    month: en.value ? 'short' : '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(new Date(props.session.signed_in_at)),
-)
-const { date } = useIssueText()
 const member = computed(() => props.session.membership)
 const pro = computed(() => member.value?.tier === 'pro')
-const membershipNote = computed(() => {
+const trial = computed(() => pro.value && member.value?.status === 'trialing')
+const subscription = computed(() => {
   const m = member.value
-  if (!m) return text('订阅服务暂不可用', 'Subscriptions unavailable')
-  if (m.pending) return text('订单待付款，会员尚未开通', 'Payment pending')
+  const manage = text('管理', 'Manage')
+  const plans = text('查看方案', 'View plans')
+  if (!m)
+    return {
+      action: text('查看', 'View'),
+      note: text('订阅服务暂不可用', 'Subscriptions unavailable'),
+    }
+  if (m.pending)
+    return {
+      action: text('继续付款', 'Continue'),
+      note: text('订单待付款，会员尚未开通', 'Payment pending. Membership has not started.'),
+    }
   if (pro.value && m.period_end) {
-    const end = date(m.period_end)
+    const date = billingDate(m.period_end, en.value)
+    const price = m.plan && billingPrice(m.plan, m.prices, en.value)
+    const until = trial.value
+      ? text(`免费试用至 ${date}`, `Free trial ends ${date}`)
+      : text(`会员可用至 ${date}`, `Access until ${date}`)
     if (m.cancel_at_period_end)
-      return text('已关闭自动续费 · 可用至 ', 'Renewal off · Access until ') + end
-    if (m.status === 'trialing') return text('本期 $0 · 试用至 ', '$0 trial until ') + end
-    const amount = m.plan && dollars(m.prices[m.plan])
-    return (
-      (amount
-        ? amount +
-          (m.plan === 'year' ? text(' / 年', ' / year') : text(' / 月', ' / month')) +
-          ' · '
-        : '') +
-      text('下次续费 ', 'Renews ') +
-      end
-    )
+      return {
+        action: manage,
+        note: until,
+        renewal: text('自动续费已关闭，到期后不会扣款', 'Auto-renewal is off. No further charges.'),
+      }
+    return {
+      action: manage,
+      note: trial.value ? until : text(`下次续费日为 ${date}`, `Renews on ${date}`),
+      renewal: !price
+        ? text('自动续费已开启', 'Auto-renewal is on')
+        : trial.value
+          ? text(`到期后自动续费，${price}（模拟）`, `Then renews at ${price}`)
+          : text(`自动续费，${price}`, `Auto-renewal at ${price}`),
+    }
   }
   if (['past_due', 'unpaid', 'incomplete', 'paused'].includes(m.status))
-    return text('请查看订阅状态', 'Review your subscription')
-  if (m.status !== 'free') return text('会员已到期', 'Membership ended')
-  return text('免费读者', 'Free reader')
+    return { action: manage, note: text('请查看订阅状态', 'Review your subscription') }
+  return {
+    action: plans,
+    note:
+      m.status === 'free'
+        ? text('尚未订阅 HotDay Pro', 'No HotDay Pro subscription')
+        : text('会员已到期', 'Membership ended'),
+  }
 })
 const mailNote = computed(() => {
   if (props.session.suppressed) return text('已停止投递', 'Delivery disabled')
   if (props.session.mail_status === 'paused') return text('已暂停', 'Paused')
   if (props.session.mail_status === 'unsubscribed') return text('已关闭', 'Off')
   if (props.session.mail_status === 'pending') return text('未开启', 'Off')
-  return props.session.sample_claimed ? text('已领取样刊', 'Sample claimed') : text('已开启', 'On')
+  return text('已开启', 'On')
 })
+const settings = computed(
+  () =>
+    [
+      {
+        tool: 'manage',
+        action: 'layout-following',
+        icon: BookmarkIcon,
+        label: text('我的关注', 'Following'),
+      },
+      {
+        tool: 'sort',
+        action: 'layout-sort',
+        icon: ArrowsUpDownIcon,
+        label: text('板块排序', 'Board order'),
+      },
+      {
+        tool: 'display',
+        action: 'layout-display',
+        icon: AdjustmentsHorizontalIcon,
+        label: text('显示设置', 'Display'),
+      },
+    ] as const,
+)
+
+// The count is optional. A slow device list must not block account actions.
+const count = ref<number>()
+let version = 0
+async function refreshCount() {
+  if (document.hidden) return
+  const owner = props.session.account_id
+  const request = ++version
+  try {
+    const { devices } = await accountRequest<{ devices: unknown[] }>('devices', {}, owner)
+    if (request === version && props.session.account_id === owner) count.value = devices.length
+  } catch {
+    if (request === version) count.value = undefined
+  }
+}
+watch(
+  () => props.session.account_id,
+  () => {
+    count.value = undefined
+    void refreshCount()
+  },
+)
+onMounted(() => {
+  void refreshCount()
+  document.addEventListener('visibilitychange', refreshCount)
+})
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshCount))
 </script>
 
 <template>
@@ -78,30 +138,27 @@ const mailNote = computed(() => {
       <UserCircleIcon aria-hidden="true" />
       <div>
         <bdi>{{ session.email }}</bdi>
-        <p v-if="session.signed_in_at">{{ text('本次登录', 'Signed in') }} · {{ loginTime }}</p>
+        <p v-if="pro">
+          <strong>HotDay Pro</strong>
+          <span v-if="trial"> · {{ text('免费试用中', 'Free trial') }}</span>
+        </p>
+        <p v-else-if="member">{{ text('免费读者', 'Free reader') }}</p>
       </div>
     </div>
-    <button
-      class="account-row subscription"
-      data-action="account-billing"
-      @click="emit('open', 'billing')"
-    >
-      <span class="plan"
-        ><strong>{{ pro ? 'HotDay Pro' : text('我的订阅', 'Subscription') }}</strong
-        ><span>{{ membershipNote }}</span></span
-      >
-      <span class="shortcut">{{
-        member?.pending
-          ? text('继续付款', 'Continue')
-          : member?.status === 'free'
-            ? text('查看方案', 'Plans')
-            : text('管理订阅', 'Manage')
-      }}</span>
-      <ChevronRightIcon aria-hidden="true" />
+    <button class="subscription" data-action="account-billing" @click="emit('open', 'billing')">
+      <span class="title">
+        <strong>{{ text('我的订阅', 'Plan') }}</strong>
+        <span v-if="session.billing_enabled" class="mode">{{ text('测试模式', 'Test mode') }}</span>
+        <span class="shortcut">
+          {{ subscription.action }}<ChevronRightIcon aria-hidden="true" />
+        </span>
+      </span>
+      <span class="billing-note">{{ subscription.note }}</span>
+      <span v-if="subscription.renewal" class="billing-note">{{ subscription.renewal }}</span>
     </button>
     <section class="feed">
-      <div class="feed-title">
-        <h3>{{ text('热榜偏好', 'Feed settings') }}</h3>
+      <div class="title">
+        <h3>{{ text('个性化设置', 'Preferences') }}</h3>
         <div role="status" class="sync">
           <template v-if="syncState === 'error'">
             {{ text('未同步', 'Not synced') }}
@@ -115,25 +172,29 @@ const mailNote = computed(() => {
           <template v-else>{{ text('同步中…', 'Syncing…') }}</template>
         </div>
       </div>
-      <nav :aria-label="text('热榜偏好', 'Feed settings')">
-        <button data-action="layout-following" @click="emit('settings', 'manage')">
-          <BookmarkIcon aria-hidden="true" />{{ text('管理关注', 'Following') }}
-        </button>
-        <button data-action="layout-sort" @click="emit('settings', 'sort')">
-          <ArrowsUpDownIcon aria-hidden="true" />{{ text('板块排序', 'Boards') }}
-        </button>
-        <button data-action="layout-display" @click="emit('settings', 'display')">
-          <AdjustmentsHorizontalIcon aria-hidden="true" />{{ text('显示设置', 'Display') }}
+      <nav :aria-label="text('个性化设置', 'Preferences')">
+        <button
+          v-for="item in settings"
+          :key="item.tool"
+          class="row"
+          :data-action="item.action"
+          @click="emit('settings', item.tool)"
+        >
+          <component :is="item.icon" aria-hidden="true" />{{ item.label }}
+          <ChevronRightIcon aria-hidden="true" />
         </button>
       </nav>
     </section>
-    <button class="account-row" data-action="account-mail" @click="emit('open', 'mail')">
+    <button class="row mail" data-action="account-mail" @click="emit('open', 'mail')">
       <EnvelopeIcon aria-hidden="true" />{{ text('早晚刊邮件', 'Edition emails') }}
-      <span class="note">{{ mailNote }}</span
-      ><ChevronRightIcon aria-hidden="true" />
+      <span class="note">{{ mailNote }}</span>
+      <ChevronRightIcon aria-hidden="true" />
     </button>
-    <button class="account-row" data-action="layout-devices" @click="emit('open', 'devices')">
-      <ComputerDesktopIcon aria-hidden="true" />{{ text('登录设备', 'Signed-in devices') }}
+    <button class="row" data-action="layout-devices" @click="emit('open', 'devices')">
+      <ComputerDesktopIcon aria-hidden="true" />{{ text('登录设备', 'Devices') }}
+      <span class="note" v-if="count">{{
+        text(`${count} 个会话`, count === 1 ? '1 session' : `${count} sessions`)
+      }}</span>
       <ChevronRightIcon aria-hidden="true" />
     </button>
   </div>
@@ -145,31 +206,30 @@ const mailNote = computed(() => {
   text-align: left;
 }
 .identity,
-.account-row,
-.feed-title,
-nav,
-nav button,
+.row,
+.title,
 .sync {
   display: flex;
   align-items: center;
   gap: 10px;
 }
 .identity {
-  padding: 3px 0 20px;
-  gap: 14px;
+  padding-bottom: 16px;
+  gap: 12px;
   overflow-wrap: anywhere;
 }
 .identity svg {
-  width: 42px;
-  height: 42px;
+  width: 40px;
+  height: 40px;
   color: var(--muted);
-  stroke-width: 1.2;
+  stroke-width: 1.25;
 }
 .identity bdi {
-  font-weight: 500;
+  font-weight: 600;
 }
 .identity p,
-.plan span,
+.billing-note,
+.mode,
 .sync,
 .note,
 .shortcut {
@@ -177,119 +237,112 @@ nav button,
   font-size: var(--text-meta);
 }
 .identity p {
-  margin-top: 3px;
+  margin-top: 2px;
 }
-.account-row,
-.feed {
-  width: 100%;
-  border-top: 1px solid var(--rule);
-  padding: 18px 0;
+.identity strong {
+  font-family: var(--serif);
+  color: var(--ink);
 }
-.account-row {
-  text-align: left;
-  min-height: 60px;
-}
-.account-row:last-child {
-  padding-bottom: 6px;
-}
-svg {
-  width: 20px;
-  height: 20px;
-  flex: none;
-}
-.account-row svg:last-child {
-  width: 17px;
-  height: 17px;
-  color: var(--muted);
-}
-.account-row .note,
-.account-row .shortcut,
-.account-row svg:nth-child(2):last-child {
-  margin-left: auto;
-}
-.account-row:hover,
-.account-row:hover svg,
-.shortcut,
-.sync button,
-nav button:hover {
+.identity span {
   color: var(--accent);
 }
-.shortcut {
-  flex: none;
+.subscription,
+.feed,
+.mail {
+  width: 100%;
+  border-top: 1px solid var(--rule);
 }
-.plan {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
+.subscription {
+  display: block;
+  padding: 12px 0 15px;
+  text-align: left;
 }
-.plan strong,
-h3 {
-  font: 700 20px/1.5 var(--serif);
+.billing-note {
+  display: block;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
-.feed-title {
-  justify-content: space-between;
+.title {
+  min-height: 32px;
+  gap: 6px;
   flex-wrap: wrap;
-  gap: 0 8px;
+}
+.title strong,
+h3 {
+  font: 700 19px/1.45 var(--serif);
+}
+.mode {
+  margin-left: 4px;
+}
+.shortcut,
+.sync,
+.note,
+.row svg:nth-child(2):last-child {
+  margin-left: auto;
+}
+.shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.feed {
+  padding: 11px 0 6px;
 }
 .sync {
   gap: 4px;
-  min-height: 32px;
-}
-.sync svg {
-  width: 16px;
-  height: 16px;
 }
 .sync button {
   min-height: 36px;
 }
-nav {
-  margin-top: 8px;
-  justify-content: space-between;
-  gap: 6px;
-}
-nav button {
+.row {
+  width: 100%;
   min-height: 44px;
-  gap: 7px;
+  text-align: left;
+  padding-block: 8px;
 }
-nav button svg {
-  width: 18px;
-  height: 18px;
+.mail {
+  padding-top: 14px;
 }
-@media (max-width: 500px) {
-  .account-row,
-  .feed {
-    padding: 15px 0;
+.note {
+  text-align: right;
+  min-width: 0;
+  max-width: 45%;
+  overflow-wrap: anywhere;
+}
+svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+.row svg:last-child,
+.title svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.row:hover,
+.row:hover svg,
+.subscription:hover strong,
+.subscription:hover svg,
+.shortcut,
+.sync button {
+  color: var(--accent);
+}
+@media (max-width: 390px) {
+  .title strong,
+  h3 {
+    font-size: 17px;
+  }
+  .row {
+    gap: 7px;
   }
   .identity {
-    gap: 10px;
-    padding-bottom: 16px;
+    padding-bottom: 12px;
   }
-  .identity svg {
-    width: 34px;
-    height: 34px;
-  }
-  nav button {
-    flex-direction: column;
-    gap: 5px;
-    justify-content: center;
-    font-size: var(--text-meta);
-    min-width: 0;
-    flex: 1;
-  }
-  nav {
-    margin-top: 12px;
-  }
-  .subscription {
-    display: grid;
-    grid-template-columns: 1fr auto auto;
-    gap: 6px;
-  }
-  .plan {
-    display: contents;
-  }
-  .plan span {
-    grid-row: 2;
-    grid-column: 1/-1;
+  .mode {
+    font-size: 12px;
+    margin-left: 0;
   }
 }
 </style>

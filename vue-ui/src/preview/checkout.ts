@@ -9,6 +9,21 @@ export type Prices = Record<Plan, number>
 export const paidPlan = (plan?: Offer): plan is Plan => plan === 'month' || plan === 'year'
 export const dollars = (amount: number) => '$' + (amount / 100).toFixed(2)
 
+// Subscription deadlines follow the reader's time zone, like the device list.
+export function billingDate(iso: string, en: boolean) {
+  return new Intl.DateTimeFormat(en ? 'en-GB' : 'zh-CN', {
+    year: 'numeric',
+    month: en ? 'short' : 'long',
+    day: 'numeric',
+  }).format(new Date(iso))
+}
+
+export function billingPrice(plan: Plan, prices: Prices, en: boolean) {
+  const amount = dollars(prices[plan])
+  if (en) return `${amount}/${plan}`
+  return (plan === 'month' ? '每月 ' : '每年 ') + amount
+}
+
 export function useOffers() {
   const { text } = useReaderText()
   const prices = ref<Prices>()
