@@ -52,6 +52,7 @@ export interface Account extends SessionTimes {
   authenticated: true
   account_id: string
   email: string
+  full_email?: string
   mail_status: 'pending' | 'active' | 'paused' | 'unsubscribed'
   suppressed: boolean
   sample_claimed: boolean

@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { accountRequest } from './readerAccount'
+import { accountRequest, type Membership } from './readerAccount'
 import { pressRequest } from './newsletter'
 import { useReaderText } from './readerText'
 
@@ -22,6 +22,18 @@ export function billingPrice(plan: Plan, prices: Prices, en: boolean) {
   const amount = dollars(prices[plan])
   if (en) return `${amount}/${plan}`
   return (plan === 'month' ? '每月 ' : '每年 ') + amount
+}
+
+export function endingMembership(m: Membership | null | undefined, en: boolean) {
+  if (m?.tier !== 'pro' || m.status !== 'active' || !m.cancel_at_period_end || !m.period_end) return
+  const plans = en ? { month: 'Monthly', year: 'Annual' } : { month: '月付会员', year: '年付会员' }
+  return {
+    title: m.plan ? 'HotDay Pro · ' + plans[m.plan] : 'HotDay Pro',
+    until: (en ? 'Membership valid until ' : '会员有效期至 ') + billingDate(m.period_end, en),
+    note: en
+      ? 'Auto-renewal is off. Your plan will switch to Free when this period ends.'
+      : '已关闭自动续费，到期后将恢复为免费用户。',
+  }
 }
 
 export function useOffers() {
@@ -82,11 +94,12 @@ export async function openCheckout(
   token: string,
   plan: Plan,
   stillHere: () => boolean,
-  owner?: string,
+  owner: string | undefined,
+  locale: 'zh' | 'en',
 ) {
   const { url } = owner
-    ? await accountRequest<{ url: string }>('billing/checkout', { plan }, owner)
-    : await pressRequest<{ url: string }>('billing/checkout', { token, plan })
+    ? await accountRequest<{ url: string }>('billing/checkout', { plan, locale }, owner)
+    : await pressRequest<{ url: string }>('billing/checkout', { token, plan, locale })
   const checkout = new URL(url)
   if (checkout.origin !== 'https://checkout.stripe.com' || checkout.username || checkout.password)
     throw new Error('Unexpected checkout address')

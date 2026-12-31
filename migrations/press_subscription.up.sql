@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS stripe_test_memberships (
  trial_used boolean NOT NULL DEFAULT false,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+-- NULL marks a checkout created before the site set the language and hid Link.
+ALTER TABLE stripe_test_memberships ADD COLUMN IF NOT EXISTS checkout_locale text
+ CHECK (checkout_locale IN ('zh','en'));
 CREATE TABLE IF NOT EXISTS stripe_test_events (
  event_id text PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now()
 );

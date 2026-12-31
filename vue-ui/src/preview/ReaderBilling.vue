@@ -5,6 +5,7 @@ import { useReaderText } from './readerText'
 import {
   billingDate,
   billingPrice,
+  endingMembership,
   openCheckout,
   paidPlan,
   type Offer,
@@ -75,6 +76,7 @@ const mismatch = computed(
 )
 const allowSample = computed(() => props.canReceive && !props.claimed)
 const trial = computed(() => member.value?.status === 'trialing')
+const ending = computed(() => endingMembership(member.value, en.value))
 const period = computed(() =>
   member.value?.period_end ? billingDate(member.value.period_end, en.value) : '',
 )
@@ -143,7 +145,13 @@ function update(action: typeof operation.value) {
         if (paidPlan(plan) && !props.billingOnly) {
           const account = props.session
           if (mounted) {
-            await openCheckout(props.token, plan, () => mounted, account?.account_id)
+            await openCheckout(
+              props.token,
+              plan,
+              () => mounted,
+              account?.account_id,
+              en.value ? 'en' : 'zh',
+            )
             leaving.value = mounted
           }
         }
@@ -204,7 +212,7 @@ onBeforeUnmount(() => {
       <h2 id="membership-title" class="title">
         {{
           member?.tier === 'pro'
-            ? 'HotDay Pro'
+            ? (ending?.title ?? 'HotDay Pro')
             : billingOnly
               ? text('会员续订', 'Renewal')
               : paidPlan(selected) || mismatch
@@ -398,7 +406,11 @@ onBeforeUnmount(() => {
         </template>
       </template>
       <template v-else>
-        <div class="plan-summary" role="status">
+        <div v-if="ending" class="renewal" role="status">
+          <p>{{ ending.until }}</p>
+          <p>{{ ending.note }}</p>
+        </div>
+        <div v-else class="plan-summary" role="status">
           <strong v-if="trial && member.tier === 'pro'">{{ labels.trialing }}</strong>
           <template v-else>
             <strong v-if="member.plan">{{ price(member.plan) }}</strong>
@@ -414,7 +426,7 @@ onBeforeUnmount(() => {
           </template>
         </div>
         <template v-if="canRenew">
-          <div class="renewal" v-if="member.tier === 'pro'">
+          <div class="renewal" v-if="member.tier === 'pro' && !ending">
             <p v-if="trial && period">{{ text('试用至 ', 'Trial ends ') + period }}</p>
             <p v-if="trial && member.cancel_at_period_end">
               {{
@@ -422,14 +434,6 @@ onBeforeUnmount(() => {
                   '自动续费已关闭，试用结束后不会扣款。',
                   'Auto-renewal is off. No charge after the trial.',
                 )
-              }}
-            </p>
-            <p v-else-if="member.cancel_at_period_end">
-              {{ text('自动续费已关闭。', 'Auto-renewal is off.') }}
-              {{
-                period
-                  ? text('会员可用至 ', 'Access until ') + period
-                  : text('会员可用至本期结束。', 'Access lasts until the end of this period.')
               }}
             </p>
             <p v-else-if="trial && member.plan">

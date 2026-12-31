@@ -167,6 +167,8 @@ def test_checkout_requires_management_and_one_server_price(api, inbox, sandbox, 
         {"plan": "other"},
         {"plan": "year", "price": 1},
         {"plan": "month", "trial_days": 30},
+        {"plan": "month", "locale": "auto"},
+        {"plan": "month", "wallet_options": {}},
     ):
         post(api, "billing/checkout", 422, token=manage, **invalid)
     view = post(api, "billing/status", token=manage)
@@ -181,6 +183,8 @@ def test_checkout_requires_management_and_one_server_price(api, inbox, sandbox, 
     assert len(sandbox.checkouts) == 1 and sum(path == SESSIONS for path, *_ in sandbox.calls) == 1
     assert sandbox.form["line_items[0][price]"] == "price_year"
     assert sandbox.form["adaptive_pricing[enabled]"] == "false"
+    assert sandbox.form["locale"] == "zh"
+    assert sandbox.form["wallet_options[link][display]"] == "never"
     assert "subscription_data[trial_period_days]" not in sandbox.form
     assert EMAIL not in str(sandbox.calls) and manage not in str(sandbox.calls)
     post(api, "billing/checkout", 409, token=manage, plan="month")
@@ -196,6 +200,41 @@ def test_checkout_requires_management_and_one_server_price(api, inbox, sandbox, 
     assert len(sandbox.checkouts) == 2
     store.migrate()
     assert post(api, "billing/status", token=manage)["pending"] == "month"
+
+
+@pytest.mark.parametrize("first", ["zh", "legacy", "timeout"])
+def test_language_switch_replaces_only_open_checkout(api, inbox, sandbox, store, first):
+    manage = start(api, inbox)
+    sandbox.timeout = first == "timeout"
+    post(api, "billing/checkout", 503 if sandbox.timeout else 200, token=manage, plan="month", locale="zh")
+    previous = sandbox.session
+    if first == "legacy":
+        with store.tx() as cur:
+            cur.execute("UPDATE stripe_test_memberships SET checkout_locale=NULL")
+    for _ in range(2):
+        post(api, "billing/checkout", token=manage, plan="month", locale="en")
+    assert previous["status"] == "expired"
+    assert len(sandbox.checkouts) == 2
+    assert sandbox.form["locale"] == "en"
+    assert sandbox.form["wallet_options[link][display]"] == "never"
+    creates = [(form, key) for path, form, key in sandbox.calls if path == SESSIONS]
+    if first == "timeout":
+        assert creates[0] == creates[1]
+    assert creates[-1][1] != creates[0][1]
+    sandbox.complete(status="active")
+    post(api, "billing/checkout", 409, token=manage, plan="month", locale="zh")
+    assert post(api, "billing/status", token=manage)["tier"] == "pro"
+    assert len(sandbox.checkouts) == 2 and sandbox.session["status"] == "complete"
+
+
+def test_language_change_obeys_checkout_limit_before_expiry(api, inbox, sandbox):
+    manage = start(api, inbox)
+    for locale in ("en", "zh", "en", "zh", "en"):
+        post(api, "billing/checkout", token=manage, plan="month", locale=locale)
+    res = post(api, "billing/checkout", 429, token=manage, plan="month", locale="zh")
+    assert res["detail"] == "checkout_limit"
+    post(api, "billing/checkout", token=manage, plan="month", locale="en")
+    assert len(sandbox.checkouts) == 5 and sandbox.session["status"] == "open"
 
 
 def test_timeout_and_provider_mismatch(api, inbox, sandbox):

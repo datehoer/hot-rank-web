@@ -169,7 +169,9 @@ def _snapshot(cur, reader, billing_enabled):
         "reader_key": str(reader["reader_key"]),
         "signed_in_at": reader["signed_in_at"],
         **_expiry(reader),
+        # Only this signed-in snapshot gets the address. Recovery and email links use the mask.
         "email": summary["email"],
+        "full_email": reader["email"],
         "mail_status": summary["status"],
         "suppressed": summary["suppressed"],
         "sample_claimed": summary["sample_claimed"],

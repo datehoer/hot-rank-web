@@ -10,7 +10,7 @@ import {
   EnvelopeIcon,
   UserCircleIcon,
 } from '@heroicons/vue/24/outline'
-import { billingDate, billingPrice } from './checkout'
+import { billingDate, billingPrice, endingMembership } from './checkout'
 import { accountRequest, type Account } from './readerAccount'
 import { useReaderText } from './readerText'
 
@@ -27,6 +27,7 @@ const { text, en } = useReaderText()
 const member = computed(() => props.session.membership)
 const pro = computed(() => member.value?.tier === 'pro')
 const trial = computed(() => pro.value && member.value?.status === 'trialing')
+const ending = computed(() => endingMembership(member.value, en.value))
 const subscription = computed(() => {
   const m = member.value
   const manage = text('管理', 'Manage')
@@ -41,21 +42,20 @@ const subscription = computed(() => {
       action: text('继续付款', 'Continue'),
       note: text('订单待付款，会员尚未开通', 'Payment pending. Membership has not started.'),
     }
+  if (ending.value) return { action: manage, note: ending.value.until, renewal: ending.value.note }
   if (pro.value && m.period_end) {
     const date = billingDate(m.period_end, en.value)
     const price = m.plan && billingPrice(m.plan, m.prices, en.value)
-    const until = trial.value
-      ? text(`免费试用至 ${date}`, `Free trial ends ${date}`)
-      : text(`会员可用至 ${date}`, `Access until ${date}`)
-    if (m.cancel_at_period_end)
+    const trialEnd = text(`免费试用至 ${date}`, `Free trial ends ${date}`)
+    if (trial.value && m.cancel_at_period_end)
       return {
         action: manage,
-        note: until,
+        note: trialEnd,
         renewal: text('自动续费已关闭，到期后不会扣款', 'Auto-renewal is off. No further charges.'),
       }
     return {
       action: manage,
-      note: trial.value ? until : text(`下次续费日为 ${date}`, `Renews on ${date}`),
+      note: trial.value ? trialEnd : text(`下次续费日为 ${date}`, `Renews on ${date}`),
       renewal: !price
         ? text('自动续费已开启', 'Auto-renewal is on')
         : trial.value
@@ -63,6 +63,8 @@ const subscription = computed(() => {
           : text(`自动续费，${price}`, `Auto-renewal at ${price}`),
     }
   }
+  if (['active', 'trialing'].includes(m.status))
+    return { action: manage, note: text('本期已结束，等待更新', 'Period ended, awaiting update') }
   if (['past_due', 'unpaid', 'incomplete', 'paused'].includes(m.status))
     return { action: manage, note: text('请查看订阅状态', 'Review your subscription') }
   return {
@@ -137,9 +139,9 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshCo
     <div class="identity">
       <UserCircleIcon aria-hidden="true" />
       <div>
-        <bdi>{{ session.email }}</bdi>
+        <bdi>{{ session.full_email ?? session.email }}</bdi>
         <p v-if="pro">
-          <strong>HotDay Pro</strong>
+          <strong>{{ ending?.title ?? 'HotDay Pro' }}</strong>
           <span v-if="trial"> · {{ text('免费试用中', 'Free trial') }}</span>
         </p>
         <p v-else-if="member">{{ text('免费读者', 'Free reader') }}</p>
@@ -219,10 +221,14 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshCo
   overflow-wrap: anywhere;
 }
 .identity svg {
+  flex-shrink: 0;
   width: 40px;
   height: 40px;
   color: var(--muted);
   stroke-width: 1.25;
+}
+.identity > div {
+  min-width: 0;
 }
 .identity bdi {
   font-weight: 600;

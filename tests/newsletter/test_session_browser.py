@@ -8,6 +8,7 @@ from playwright.sync_api import expect
 from .test_billing_browser import checkout_site
 from .test_browser import action
 from .test_layout_browser import expire, login, verify
+from .test_readers import EMAIL
 
 
 def test_read_only_checks_do_not_renew_but_visible_interaction_does(store, inbox):
@@ -60,6 +61,10 @@ def test_expiry_timer_preserves_editor_then_rereads_changes(store, inbox):
         expect(page.locator(".reader-recovery #login-email")).to_be_focused(
             timeout=8000
         )
+        expect(page.locator(".reader-recovery .caption bdi")).to_have_text(
+            "r***@example.test"
+        )
+        expect(page.locator(".reader-recovery")).not_to_contain_text(EMAIL)
         verify(page, inbox, 2)
         expect(page.locator(".display-form .columns button").nth(1)).to_have_attribute(
             "aria-pressed", "true"
@@ -113,6 +118,7 @@ def test_expiry_on_mail_form_keeps_selection_and_only_retries_submitted_save(
         expect(action(page, "billing-cancel")).to_be_visible()
         action(page, "dialog-back").click()
         expect(action(page, "layout-devices")).to_be_visible()
+        expect(page.locator(".identity bdi")).to_have_text(EMAIL)
 
 
 def test_expired_checkout_requires_fresh_confirmation(store, inbox):

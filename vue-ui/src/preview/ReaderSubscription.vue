@@ -277,6 +277,8 @@ function confirm() {
           result.manage,
           result.plan,
           () => !!root.value?.isConnected && location.hash === path,
+          undefined,
+          en.value ? 'en' : 'zh',
         )
       } catch {
         // This confirmation is spent. Check the saved order, including any

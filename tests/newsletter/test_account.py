@@ -32,6 +32,12 @@ def same_snapshot(current, expected):
     assert current == {**expected, "server_time": current["server_time"]}
 
 
+def assert_account_email(snapshot, address):
+    assert snapshot["full_email"] == address
+    assert snapshot["reader"]["email"] == snapshot["email"]
+    assert address not in str({k: v for k, v in snapshot.items() if k != "full_email"})
+
+
 def digits(text):
     return re.search(r"(?m)^[0-9]{6}\r?$", text)[0].strip()
 
@@ -80,7 +86,7 @@ def test_code_signin_does_not_subscribe_and_is_single_use(client, store, inbox):
     assert result["authenticated"] and result["mail_status"] == "pending"
     assert result["membership"] is None and result["email"] == "r***@example.test"
     assert result["layout"] is None and result["reader"]["billing_enabled"] is False
-    assert result["reader"]["email"] == result["email"] and EMAIL not in str(result)
+    assert_account_email(result, EMAIL)
     assert rows(store, "SELECT status, confirmed_at FROM subscribers") == [
         {"status": "pending", "confirmed_at": None}
     ]
@@ -173,9 +179,15 @@ def test_public_code_limits_cookie_and_suppression(online, store):
 
 def test_account_rotation_and_same_origin(online, store):
     api, sent, _ = online
-    first = login(api, sent)
+    alias = "reader+hotday@example.org"
+    first = login(api, sent, email=alias)
+    assert_account_email(first, alias)
+    same_snapshot(api.get(API + "auth/session").json(), first)
     initial_cookie = api.cookies.get(COOKIE)
-    other = login(api, sent, email="other@example.org")
+    other = login(api, sent, email="reader@example.org")
+    assert_account_email(other, "reader@example.org")
+    assert alias not in str(other)
+    assert first["email"] == other["email"] == "r***@example.org"
     assert first["account_id"] != other["account_id"]
     assert api.cookies.get(COOKIE) != initial_cookie
     assert [
@@ -522,11 +534,12 @@ def test_login_checkout_and_unsubscribed_recovery(online, store):
     assert account["membership"]["tier"] == "free"
     assert account["reader"] == post(api, "auth/manage", action="view")
     assert account["reader"]["status"] == "pending"
-    assert "reader@example.org" not in str(account)
+    assert_account_email(account, "reader@example.org")
     saved = post(api, "auth/layout", changes={"hidden": ["微博"]})
     assert post(api, "auth/billing/status") == account["membership"]
     post(api, "auth/manage", 409, action="free_sample")
     active = post(api, "auth/enroll", plan="year")
+    assert_account_email(active, "reader@example.org")
     assert active["mail_status"] == "active"
     assert active["layout"] == saved["layout"]
     assert active["reader"] == post(api, "auth/manage", action="view")
@@ -551,6 +564,7 @@ def test_login_checkout_and_unsubscribed_recovery(online, store):
     post(api, "auth/logout")
     store.freeze(store.now() + timedelta(minutes=1))
     again = login(api, sent)
+    assert_account_email(again, "reader@example.org")
     assert again["layout"] == saved["layout"]
     assert again["reader"] == post(api, "auth/manage", action="view")
     assert again["reader"]["billing_only"] and again["reader"]["format"] == "full"
@@ -576,9 +590,9 @@ def test_existing_link_and_session_remain_independent(store, client, inbox):
     logged = post(client, "auth/verify", **begin(client, inbox))
     client.headers[HEADER] = logged["account_id"]
     assert logged["mail_status"] == "active"
-    assert post(client, "auth/manage", action="view") == post(
-        client, "manage", token=manage, action="view"
-    )
+    linked = post(client, "manage", token=manage, action="view")
+    assert linked["email"] == logged["email"] and EMAIL not in str(linked)
+    assert post(client, "auth/manage", action="view") == linked
     post(client, "auth/logout")
     assert post(client, "manage", token=manage, action="view")["status"] == "active"
 

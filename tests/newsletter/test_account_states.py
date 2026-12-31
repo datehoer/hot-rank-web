@@ -20,6 +20,79 @@ def geometry(dialog):
     }""")
 
 
+def period_end_date(page, stripe, en):
+    end = stripe.subscription["items"]["data"][0]["current_period_end"]
+    return page.evaluate(
+        """([ts,en]) => new Date(ts * 1000).toLocaleDateString(en ? 'en-GB' : 'zh-CN',
+          { year: 'numeric', month: en ? 'short' : 'long', day: 'numeric' })""",
+        [end, en],
+    )
+
+
+@pytest.mark.parametrize(
+    ("width", "plan", "label", "rate"),
+    [
+        (390, "month", "月付会员", "每月 $2.99"),
+        (1440, "year", "年付会员", "每年 $29.99"),
+        (320, "month", "Monthly", "$2.99/month"),
+        (320, "year", "Annual", "$29.99/year"),
+    ],
+)
+def test_paid_membership_until_renewal_resumes(store, inbox, width, plan, label, rate):
+    with checkout_site(store, width) as (page, stripe, base):
+        en = width == 320
+        dialog = page.locator("dialog[open]")
+        page.goto(base + "/#live/subscribe")
+        action(dialog, "choose-" + plan).click()
+        sign_in(page, inbox)
+        action(dialog, "billing-checkout").click()
+        page.wait_for_url("https://checkout.stripe.com/**")
+        assert stripe.form["locale"] == ("en" if en else "zh")
+        assert stripe.form["wallet_options[link][display]"] == "never"
+        stripe.complete(status="active")
+        page.goto(stripe.form["success_url"])
+        billing = dialog.locator("[data-billing]")
+        expect(billing).to_have_attribute("data-tier", "pro")
+        date = period_end_date(page, stripe, en)
+        title = "HotDay Pro · " + label
+        until = ("Membership valid until " if en else "会员有效期至 ") + date
+        note = (
+            "Auto-renewal is off. Your plan will switch to Free when this period ends."
+            if en
+            else "已关闭自动续费，到期后将恢复为免费用户。"
+        )
+
+        action(dialog, "billing-cancel").click()
+        action(dialog, "billing-confirm").click()
+        check_dialog(dialog, "billing-resume", "billing-refresh")
+        assert stripe.subscription["cancel_at_period_end"]
+        expect(billing).to_have_attribute("data-tier", "pro")
+        expect(billing.locator("#membership-title")).to_have_text(title)
+        expect(billing.locator(".renewal p")).to_have_text([until, note])
+        expect(billing).to_contain_text("No real charges" if en else "不会实际扣款")
+        expect(billing).not_to_contain_text("$")
+        expect(billing).not_to_contain_text("Active" if en else "已开通")
+
+        action(dialog, "dialog-back").click()
+        overview = action(dialog, "account-billing")
+        expect(dialog.locator(".identity strong")).to_have_text(title)
+        expect(overview.locator(".billing-note")).to_have_text([until, note])
+        expect(overview).not_to_contain_text("$")
+        overview.click()
+        action(dialog, "billing-resume").click()
+        expect(billing).to_contain_text(rate)
+        action(dialog, "billing-confirm").click()
+        expect(action(dialog, "billing-cancel")).to_be_visible()
+        assert not stripe.subscription["cancel_at_period_end"]
+        expect(billing).to_contain_text(rate)
+        expect(billing).not_to_contain_text(note)
+        action(dialog, "dialog-back").click()
+        expect(overview).to_contain_text(rate)
+        expect(overview).to_contain_text(date)
+        expect(overview).not_to_contain_text(note)
+        assert len(stripe.checkouts) == 1
+
+
 @pytest.mark.parametrize("width", [320, 390, 1440])
 def test_checkout_preserves_geometry_and_legacy_trial(store, inbox, width):
     with checkout_site(store, width) as (page, stripe, base):
@@ -53,12 +126,7 @@ def test_checkout_preserves_geometry_and_legacy_trial(store, inbox, width):
         page.goto(stripe.form["success_url"])
         billing = dialog.locator("[data-billing]")
         expect(billing).to_have_attribute("data-status", "trialing")
-        end = stripe.subscription["items"]["data"][0]["current_period_end"]
-        date = page.evaluate(
-            """([ts,en]) => new Date(ts * 1000).toLocaleDateString(en ? 'en-GB' : 'zh-CN',
-              { year: 'numeric', month: en ? 'short' : 'long', day: 'numeric' })""",
-            [end, en],
-        )
+        date = period_end_date(page, stripe, en)
         expect(billing.locator(".plan-summary")).to_have_text(
             "Free trial" if en else "免费试用中"
         )

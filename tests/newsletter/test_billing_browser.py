@@ -104,6 +104,8 @@ def test_management_checkout_and_recovery(store, inbox, width):
         page.wait_for_url("https://checkout.stripe.com/**")
         assert page.evaluate("window.opener === null")
         assert fake.form["line_items[0][price]"] == "price_year"
+        assert fake.form["locale"] == ("en" if width == 320 else "zh")
+        assert fake.form["wallet_options[link][display]"] == "never"
         assert "subscription_data[trial_period_days]" not in fake.form
         assert not rows(store, "SELECT id FROM deliveries")
 

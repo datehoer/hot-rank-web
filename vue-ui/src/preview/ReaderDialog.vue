@@ -256,9 +256,8 @@ function ready() {
           @retry="load"
         />
         <div class="access">
-          <span class="caption">{{
-            viewer ? viewer.email : text('已有订阅？', 'Already subscribed?')
-          }}</span>
+          <bdi v-if="viewer" class="caption">{{ viewer.full_email ?? viewer.email }}</bdi>
+          <span v-else class="caption">{{ text('已有订阅？', 'Already subscribed?') }}</span>
           <button class="accent" data-action="existing-member" @click="navigate('/manage')">
             {{ viewer ? text('我的账户', 'Account') : text('登录', 'Sign in') }}
           </button>

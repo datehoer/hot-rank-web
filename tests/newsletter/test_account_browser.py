@@ -10,17 +10,30 @@ from .test_browser import action
 from .test_readers import EMAIL, rows
 
 
-def sign_in(page, inbox):
+def sign_in(page, inbox, email=EMAIL):
     dialog = page.locator("dialog[open]")
-    dialog.locator("#login-email").fill(EMAIL)
+    dialog.locator("#login-email").fill(email)
     action(dialog, "login-send").click()
     message = wait_for_mail(inbox, 1)
-    assert str(message["To"]) == EMAIL
+    assert str(message["To"]) == email
     body = message.get_body(("plain",)).get_content()
     code = re.search(r"(?<!\d)\d{6}(?!\d)", body)
     assert code
     dialog.locator("#login-code").fill(code[0])
     expect(action(page, "account")).to_be_visible()
+
+
+def test_full_address_on_account_and_offers(store, inbox):
+    with checkout_site(store, 320) as (page, _, base):
+        email = "a-long-personal-address-for-checkout+hotday@example.test"
+        dialog = page.locator("dialog[open]")
+        page.goto(base + "/#live/manage")
+        sign_in(page, inbox, email)
+        for route, section in (("manage", ".identity"), ("subscribe", ".access")):
+            page.goto(base + "/#live/" + route)
+            page.reload()
+            expect(dialog.locator(section + " bdi")).to_have_text(email)
+            assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
 
 
 def choose_from_preview(page, plan):
