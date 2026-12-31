@@ -1,6 +1,43 @@
 import { onBeforeUnmount, onMounted, shallowRef } from 'vue'
 import { pilot, pressRequest, statusCode } from './newsletter'
-import type { Plan, Offer } from './checkout'
+import type { Layout } from './readerLayout'
+import type { Preferences } from './newsletter'
+import type { Plan, Offer, Prices } from './checkout'
+
+export interface Reader extends Preferences {
+  plan?: Offer
+  sample_claimed?: boolean
+  sample_queued?: boolean
+  email: string
+  status: 'pending' | 'active' | 'paused' | 'unsubscribed'
+  paused_until: string | null
+  confirmed_at: string | null
+  last_issue: string | null
+  received: number
+  submitted: number
+  suppressed: boolean
+  billing_enabled?: boolean
+  billing_only?: boolean
+}
+
+export interface Membership {
+  tier: 'free' | 'pro'
+  status:
+    | 'free'
+    | 'trialing'
+    | 'active'
+    | 'past_due'
+    | 'canceled'
+    | 'incomplete'
+    | 'unpaid'
+    | 'paused'
+    | 'incomplete_expired'
+  plan: Plan | null
+  period_end: string | null
+  cancel_at_period_end: boolean
+  prices: Prices
+  pending: Plan | null
+}
 
 export interface Account {
   authenticated: true
@@ -10,14 +47,9 @@ export interface Account {
   suppressed: boolean
   sample_claimed: boolean
   billing_enabled: boolean
-  membership: {
-    tier: 'free' | 'pro'
-    plan: Plan | null
-    pending: Plan | null
-    status: string
-    cancel_at_period_end: boolean
-    period_end: string | null
-  } | null
+  membership: Membership | null
+  reader?: Reader
+  layout: Layout | null
 }
 
 type Session = Account | { authenticated: false }
@@ -56,9 +88,18 @@ export function setSession(next: Session, notify = true) {
 }
 export async function refreshSession() {
   const current = ++version
+  const owner = viewer.value?.account_id
   try {
     const session = await accountRequest<Session>('session')
     if (current === version) setSession(session, false)
+    else if (
+      owner &&
+      viewer.value?.account_id === owner &&
+      (!session.authenticated || session.account_id !== owner)
+    ) {
+      // Saving preferences can finish while a different tab is signing out.
+      void refreshSession()
+    }
   } catch {
     // A temporary network problem should not sign readers out.
     if (current === version) accountReady.value = true
@@ -72,11 +113,14 @@ export async function enroll(account: Account, plan: Offer, en: boolean) {
     { plan, lang: en ? 'en' : 'zh' },
     account.account_id,
   )
-  if (viewer.value?.account_id === next.account_id) setSession(next)
+  if (viewer.value?.account_id === next.account_id)
+    setSession({ ...next, layout: viewer.value.layout })
 }
 export function updateAccount(
   owner: string,
-  fields: Partial<Pick<Account, 'sample_claimed' | 'mail_status' | 'membership'>>,
+  fields: Partial<
+    Pick<Account, 'sample_claimed' | 'mail_status' | 'membership' | 'layout' | 'reader'>
+  >,
 ) {
   if (viewer.value?.account_id === owner) {
     version++

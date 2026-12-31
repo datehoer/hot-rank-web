@@ -23,7 +23,8 @@ import PressPreview from './PressPreview.vue'
 import PressLibrary from './PressLibrary.vue'
 import ReaderSubscription from './ReaderSubscription.vue'
 import ReaderDialog, { type DialogEntry } from './ReaderDialog.vue'
-import { useReaderAccount, viewer } from './readerAccount'
+import { useReaderLayout } from './readerLayout'
+import { useReaderAccount, accountReady, viewer } from './readerAccount'
 import { restoreCheckout } from './checkout'
 import { newsletterEnabled, pilot, useIssueText, useLatestIssue } from './newsletter'
 import BoardDetail from './BoardDetail.vue'
@@ -35,11 +36,6 @@ const { locale } = useI18n()
 const { text, en } = useReaderText()
 function toggleLanguage() {
   locale.value = en.value ? 'zh' : 'en'
-  try {
-    localStorage.setItem('hotday-review-locale', locale.value)
-  } catch {
-    /* tab only */
-  }
 }
 watch(
   locale,
@@ -56,6 +52,8 @@ const pressKey = ref('')
 const pressPart = ref('')
 const { latest, refreshIssue } = useLatestIssue()
 useReaderAccount()
+const { order, hidden, following, maxColumns, wrap, dark, banner, syncState, retrySync } =
+  useReaderLayout(locale)
 const sheet = ref<DialogEntry>()
 let checkoutResult: ReturnType<typeof restoreCheckout>
 function display(entry: DialogEntry) {
@@ -74,7 +72,6 @@ watch(press, (page) => {
 })
 const tools = ref<InstanceType<typeof ReaderTools>>()
 const menuOpen = ref(false)
-const banner = preference('show-edition', true)
 const startIndex = ref(0)
 const columnMemory = new Map<string, { top: number; limit: number }>()
 // Reuse readers only when traversing their own history entry.
@@ -87,9 +84,6 @@ const names = computed(() => live.value.map((board) => board.name))
 const counts = computed(() =>
   Object.fromEntries(live.value.map((board) => [board.name, board.data.length])),
 )
-const order = preference<string[]>('order', [])
-const hidden = preference<string[]>('hidden', [])
-const maxColumns = preference('columns', 0)
 const sections = computed(() => {
   const map = new Map(live.value.map((board) => [board.name, board]))
   const skip = new Set(hidden.value)
@@ -113,14 +107,36 @@ function saveDisplay(columns: number, multiline: boolean, night: boolean) {
   dark.value = night
   panel.value = null
 }
+let displayFromAccount = false
 async function cancelDisplay() {
   panel.value = null
   await nextTick()
-  tools.value?.reopen()
+  if (displayFromAccount) display({ page: 'account' })
+  else tools.value?.reopen()
 }
 const busy = ref(false)
 const failed = ref(false)
 const panel = ref<'manage' | 'calendar' | 'music' | 'rss' | 'sort' | 'display' | null>(null)
+watch(
+  () => viewer.value?.account_id,
+  (owner, previous) => {
+    if (previous || owner) {
+      if (panel.value && ['manage', 'sort', 'display'].includes(panel.value)) panel.value = null
+      columnMemory.clear()
+    }
+  },
+)
+function displaySettings(fromAccount = false) {
+  displayFromAccount = fromAccount
+  panel.value = 'display'
+}
+function accountSettings(tool: 'manage' | 'display' | 'sort') {
+  dismissSheet()
+  if (tool === 'manage') manage()
+  else if (tool === 'display') displaySettings(true)
+  else panel.value = tool
+}
+
 const selectedName = ref('')
 const selected = computed(() => sections.value.find((s) => s.name === selectedName.value))
 const newsPage = ref(false)
@@ -210,37 +226,6 @@ function ask(index: number) {
 
 const assistant = ref<InstanceType<typeof AgentAssistant>>()
 const search = ref('')
-function preference<T>(key: string, initial: T) {
-  const name = 'hotday-review-' + key
-  const state = shallowRef<T>(initial)
-  if (!browser) return state
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(name) || 'null')
-    if (
-      (typeof initial === 'number' &&
-        typeof saved === 'number' &&
-        Number.isInteger(saved) &&
-        saved >= 0 &&
-        saved <= 6) ||
-      (typeof saved === 'boolean' && typeof initial === 'boolean') ||
-      (Array.isArray(initial) && Array.isArray(saved) && saved.every((v) => typeof v === 'string'))
-    )
-      state.value = saved as T
-  } catch {
-    /* Storage is optional in private browsing. */
-  }
-  watch(state, (value) => {
-    try {
-      localStorage.setItem(name, JSON.stringify(value))
-    } catch {
-      /* Keep in memory. */
-    }
-  })
-  return state
-}
-const following = preference<string[]>('following', [])
-const wrap = preference('wrap', false)
-const dark = preference('dark', false)
 watch(
   dark,
   (value) => {
@@ -542,18 +527,16 @@ function manage() {
               }}<span aria-hidden="true">→</span>
             </button>
             <button
-              v-if="pilot"
+              v-if="pilot && accountReady && viewer?.membership?.tier !== 'pro'"
               data-action="open-subscription"
               class="open-subscription"
               aria-haspopup="dialog"
               @click="navigate(viewer?.membership?.pending ? '/manage' : '/subscribe')"
             >
               {{
-                viewer?.membership?.tier === 'pro'
-                  ? text('会员中心', 'Account')
-                  : viewer?.membership?.pending
-                    ? text('继续付款', 'Checkout')
-                    : text('订阅', 'Subscribe')
+                viewer?.membership?.pending
+                  ? text('继续付款', 'Checkout')
+                  : text('订阅', 'Subscribe')
               }}
             </button>
             <button
@@ -621,7 +604,10 @@ function manage() {
     </main>
   </div>
   <ReaderDialog
-    v-if="sheet"
+    v-if="sheet && (sheet.page !== 'account' || accountReady)"
+    :sync-state="syncState"
+    @retry-sync="retrySync"
+    @settings="accountSettings"
     :key="sheet.page"
     :start="sheet"
     :latest="latest"
@@ -637,7 +623,7 @@ function manage() {
     :busy="busy"
     :can-restore="!banner"
     :following="following"
-    @display="panel = 'display'"
+    @display="displaySettings()"
     @sort="panel = 'sort'"
     @music="panel = 'music'"
     @rss="panel = 'rss'"

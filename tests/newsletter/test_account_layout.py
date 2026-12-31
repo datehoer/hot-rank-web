@@ -71,13 +71,17 @@ def test_reader_dialog_layout_and_keyboard_exit(store, inbox, width):
         # The verification step must wrap even an address wider than the screen.
         dialog.locator("#login-email").fill("reader-" + "a" * 48 + "@example.test")
         action(dialog, "login-send").click()
-        expect(dialog.locator("#login-code")).to_be_focused()
-        check_dialog(dialog, "login-edit", "login-verify")
+        field = dialog.locator("#login-code")
+        expect(field).to_be_focused()
+        expect(field).to_have_attribute("autocomplete", "one-time-code")
+        expect(dialog.locator(".code-entry > span")).to_have_count(6)
+        expect(dialog.locator(".code-entry .current")).to_have_count(1)
+        expect(dialog.locator("form.reader-login button[type=submit]")).to_have_count(0)
+        check_dialog(dialog, "login-edit")
         message = wait_for_mail(inbox, 1).get_body(("plain",)).get_content()
         code = re.search(r"(?<!\d)\d{6}(?!\d)", message)
         assert code
-        dialog.locator("#login-code").fill(code[0])
-        action(dialog, "login-verify").click()
+        field.fill(code[0])
         check_dialog(dialog, "billing-checkout", "logout")
 
         action(dialog, "billing-checkout").click()

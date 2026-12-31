@@ -20,7 +20,6 @@ def sign_in(page, inbox):
     code = re.search(r"(?<!\d)\d{6}(?!\d)", body)
     assert code
     dialog.locator("#login-code").fill(code[0])
-    action(dialog, "login-verify").click()
     expect(action(page, "account")).to_be_visible()
 
 
@@ -94,7 +93,9 @@ def test_login_preview_checkout_and_returning_member(store, inbox, width):
 
         page.goto(base + "/")
         page.reload()
-        action(page, "open-subscription").click()
+        expect(action(page, "account")).to_be_visible()
+        expect(action(page, "open-subscription")).to_have_count(0)
+        action(page, "account").click()
         expect(action(page, "choose-month")).to_have_count(0)
         expect(page.locator("[data-billing]")).to_have_attribute("data-tier", "pro")
         expect(action(page, "preferences")).to_be_visible()
@@ -149,12 +150,25 @@ def test_reopen_login_and_logout_in_another_tab(store, inbox):
         page.keyboard.press("Escape")
         action(page, "login").click()
         expect(action(page, "login-resend")).to_be_disabled()
-        page.locator("#login-code").fill("000000" if code != "000000" else "000001")
-        action(page, "login-verify").click()
+        field = page.locator("#login-code")
+        expect(field).to_be_focused()
+        attempts = []
+        page.on(
+            "request",
+            lambda req: attempts.append(req.url) if req.url.endswith("/auth/verify") else None,
+        )
+        field.fill("000000" if code != "000000" else "000001")
         expect(page.locator("#login-error")).to_be_visible()
-        page.locator("#login-code").fill(code)
-        action(page, "login-verify").click()
+        expect(field).to_have_value("")
+        expect(field).to_be_focused()
+        field.press_sequentially(code[:5])
+        expect(page.locator("#login-error")).to_have_count(0)
+        expect(page.locator(".code-entry .filled")).to_have_count(5)
+        expect(page.locator(".code-entry .current")).to_have_count(1)
+        assert len(attempts) == 1
+        field.press_sequentially(code[5:])
         expect(action(page, "choose-month")).to_be_visible()
+        assert len(attempts) == 2
         other = page.context.new_page()
         other.goto(base + "/#live/manage")
         action(other, "logout").click()
@@ -163,3 +177,41 @@ def test_reopen_login_and_logout_in_another_tab(store, inbox):
         assert not stripe.checkouts
         assert len(inbox.files()) == 1
         other.close()
+
+
+def test_paste_code_once_and_retry_network_failure(store, inbox):
+    with checkout_site(store, 390) as (page, _, base):
+        page.goto(base + "/")
+        action(page, "login").click()
+        page.locator("#login-email").fill(EMAIL)
+        action(page, "login-send").click()
+        field = page.locator("#login-code")
+        expect(field).to_be_focused()
+        body = wait_for_mail(inbox, 1).get_body(("plain",)).get_content()
+        code = re.search(r"(?<!\d)\d{6}(?!\d)", body)[0]
+        field.fill("12")
+        attempts = []
+        page.route("**/auth/verify", lambda route: attempts.append(route))
+        # Paste a whole code over two digits, then immediately press Enter.
+        with page.expect_request("**/auth/verify"):
+            field.evaluate(
+                """(input, text) => {
+                    const data = new DataTransfer()
+                    data.setData('text/plain', text)
+                    input.dispatchEvent(new ClipboardEvent('paste', {
+                        clipboardData: data, bubbles: true, cancelable: true
+                    }))
+                }""",
+                code[:3] + " " + code[3:],
+            )
+        field.evaluate("input => input.form.requestSubmit()")
+        expect(field).to_have_value(code)
+        expect(field).not_to_be_editable()
+        assert len(attempts) == 1
+        attempts[0].abort()
+        expect(page.locator("#login-error")).to_be_visible()
+        expect(field).to_have_value(code)
+        page.unroute("**/auth/verify")
+        action(page, "login-retry").click()
+        expect(action(page, "account")).to_be_visible()
+        assert len(inbox.files()) == 1

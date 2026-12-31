@@ -7,10 +7,7 @@ const { text } = useReaderText()
 <template>
   <p v-if="claimed" class="caption" data-sample-claimed>
     {{
-      text(
-        '这个邮箱已领过样刊。升级后可体验会员设置，不会再寄送样刊或 PDF 附件。',
-        'You already claimed your sample. Upgrading enables the member settings but will not send a second issue or PDF attachment.',
-      )
+      text('你已领过样刊，开通 Pro 不会重复寄送。', 'You’ve already received your one demo issue.')
     }}
   </p>
   <details class="caption">

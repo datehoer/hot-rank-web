@@ -91,6 +91,7 @@ export async function pressRequest<T>(path: string, body?: object, owner?: strin
           body: JSON.stringify(body),
         }
       : { method: 'GET' }),
+    keepalive: path === 'auth/layout',
     signal: AbortSignal.timeout(path.includes('billing/') ? 45000 : 15000),
     credentials: auth ? 'same-origin' : 'omit',
     referrerPolicy: 'origin',

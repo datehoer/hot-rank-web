@@ -127,13 +127,7 @@ watch([() => props.tab, () => props.active, en], reveal, { flush: 'post' })
         aria-haspopup="dialog"
         @click="emit('account')"
       >
-        {{
-          viewer
-            ? viewer.membership?.tier === 'pro'
-              ? text('会员', 'Pro')
-              : text('账户', 'Account')
-            : text('登录', 'Sign in')
-        }}
+        {{ viewer ? text('账户', 'Account') : text('登录', 'Sign in') }}
       </button>
       <button
         class="options"

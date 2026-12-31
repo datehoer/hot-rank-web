@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useReaderText } from './readerText'
 import {
   pilot,
@@ -15,25 +15,10 @@ import {
 import { openCheckout, paidPlan, useOffers, type Offer } from './checkout'
 import SubscriptionForm from './SubscriptionForm.vue'
 import ReaderPreferences from './ReaderPreferences.vue'
-import { accountRequest, enroll, updateAccount, type Account } from './readerAccount'
+import { accountRequest, enroll, updateAccount, type Account, type Reader } from './readerAccount'
 import ReaderBilling from './ReaderBilling.vue'
 import TestCard from './TestCard.vue'
 
-interface Reader extends Preferences {
-  plan?: Offer
-  sample_claimed?: boolean
-  sample_queued?: boolean
-  email: string
-  status: 'pending' | 'active' | 'paused' | 'unsubscribed'
-  paused_until: string | null
-  confirmed_at: string
-  last_issue: string | null
-  received: number
-  submitted: number
-  suppressed: boolean
-  billing_enabled?: boolean
-  billing_only?: boolean
-}
 interface Inspection extends Preferences {
   sample_claimed?: boolean
   plan?: Offer
@@ -65,18 +50,45 @@ const { run, busy, error, message } = useReaderTask()
 const root = ref<HTMLElement>()
 const field = ref<HTMLElement>()
 const info = ref<Inspection>()
-const reader = ref<Reader>()
+const reader = ref<Reader | undefined>(props.session?.reader)
 const confirmed = ref('')
-const entitled = ref(false)
-const showSettings = computed(
-  () => !pilot || (entitled.value && (!props.session || reader.value?.status !== 'unsubscribed')),
-)
+const entitled = ref(props.session?.membership?.tier === 'pro')
+const showSettings = computed(() => !pilot || entitled.value)
 const { name, load, prices, unavailable } = useOffers()
 const sampleQueued = ref<boolean>()
 const paid = computed(() => paidPlan(info.value?.plan))
 const unsubscribed = ref(false)
 const removing = ref(false)
-const prefs = ref<Preferences>({ slot: 'both', format: 'light', weekdays: false })
+function preferences(data?: Reader): Preferences {
+  return {
+    slot: data?.slot ?? 'both',
+    format: data?.format ?? 'light',
+    weekdays: data?.weekdays ?? false,
+  }
+}
+const prefs = ref<Preferences>(preferences(reader.value))
+watch(
+  () => props.session?.reader,
+  (data) => {
+    if (!data || busy.value) return
+    const prior = reader.value
+    if (
+      !prior ||
+      (prefs.value.slot === prior.slot &&
+        prefs.value.format === prior.format &&
+        prefs.value.weekdays === prior.weekdays)
+    )
+      prefs.value = preferences(data)
+    if (data.status !== prior?.status) removing.value = false
+    reader.value = data
+  },
+)
+watch(
+  () => props.session?.membership?.tier,
+  (tier) => {
+    if (tier) entitled.value = tier === 'pro'
+  },
+)
 const duration = ref('7')
 const until = ref('')
 const comment = ref('')
@@ -144,13 +156,16 @@ async function control(action: typeof current.value) {
   const data = account
     ? await accountRequest<Reader>('manage', { action, ...fields }, account.account_id)
     : await pressRequest<Reader>('manage', { token: props.token, action, ...fields })
-  if (account)
+  if (account) {
+    data.billing_enabled = account.billing_enabled
     updateAccount(account.account_id, {
+      reader: data,
       mail_status: data.status,
       sample_claimed: !!data.sample_claimed,
     })
+  }
   reader.value = { ...data, plan: data.plan ?? reader.value?.plan }
-  prefs.value = { slot: data.slot, format: data.format, weekdays: data.weekdays }
+  prefs.value = preferences(data)
   unsubscribed.value = !account && data.status === 'unsubscribed' && !data.billing_only
   if (account && action === 'unsubscribe') removing.value = false
 }
@@ -158,6 +173,7 @@ async function control(action: typeof current.value) {
 function reactivate() {
   const account = props.session
   if (!account) return
+  current.value = 'view'
   void run(async () => {
     await enroll(account, account.membership?.plan ?? 'sample', en.value)
     await control('view')
@@ -185,7 +201,7 @@ onBeforeUnmount(() => window.removeEventListener('pageshow', restore))
 onMounted(() => {
   window.addEventListener('pageshow', restore)
   root.value?.focus({ preventScroll: true })
-  if (!initial.value) inspect()
+  if (!initial.value && !reader.value) inspect()
 })
 
 function confirm() {
@@ -435,7 +451,7 @@ function change(action: typeof current.value) {
           </p>
           <dl>
             <dt>{{ text('首次订阅', 'First subscribed') }}</dt>
-            <dd>{{ date(reader.confirmed_at) }}</dd>
+            <dd>{{ reader.confirmed_at ? date(reader.confirmed_at) : '—' }}</dd>
             <dt>{{ text('最近收刊', 'Last received') }}</dt>
             <dd>{{ reader.last_issue ? '№ ' + reader.last_issue : '—' }}</dd>
             <dt>{{ text('发送服务已受理', 'Accepted by sender') }}</dt>
@@ -461,7 +477,6 @@ function change(action: typeof current.value) {
             :plan="plan ?? reader.plan"
             :session="session"
             @preview="emit('navigate', '/read')"
-            @reactivate="reactivate"
             @scroll-top="emit('scrollTop')"
             :claimed="reader.sample_claimed"
             :returning="selection"
@@ -499,27 +514,101 @@ function change(action: typeof current.value) {
         </template>
       </section>
       <section
-        v-if="showSettings || !session || ['active', 'paused'].includes(reader.status) || busy"
+        v-if="showSettings || !session || ['active', 'paused'].includes(reader.status)"
         class="controls"
       >
-        <template v-if="showSettings">
+        <template v-if="session">
+          <div class="mail-line">
+            <h2 class="title">{{ text('早晚刊邮件', 'Edition emails') }}</h2>
+            <button
+              v-if="!reader.suppressed && reader.status !== 'pending'"
+              class="mail-switch"
+              role="switch"
+              :aria-label="text('接收早晚刊邮件', 'Receive edition emails')"
+              :aria-checked="reader.status === 'active'"
+              :disabled="busy"
+              :data-action="
+                reader.status === 'active' ? 'unsubscribe' : paused ? 'resume' : 'reactivate'
+              "
+              @click="
+                reader.status === 'active'
+                  ? (removing = !removing)
+                  : paused
+                    ? change('resume')
+                    : reactivate()
+              "
+            >
+              {{
+                reader.status === 'active'
+                  ? text('已开启', 'On')
+                  : paused
+                    ? text('已暂停', 'Paused')
+                    : text('已关闭', 'Off')
+              }}<span aria-hidden="true"></span>
+            </button>
+            <span v-else class="caption">{{
+              reader.suppressed ? text('已停止投递', 'Disabled') : text('未开启', 'Off')
+            }}</span>
+          </div>
+          <div v-if="removing" class="mail-confirm" @keydown.esc.stop="removing = false">
+            <p>
+              {{
+                text(
+                  '关闭后将不再接收早晚刊邮件。会员和自动续费不受影响。',
+                  'Stop edition emails? Membership and renewal stay unchanged.',
+                )
+              }}
+            </p>
+            <div class="action-row">
+              <button
+                class="secondary"
+                :disabled="busy"
+                :aria-busy="busy && current === 'unsubscribe'"
+                data-action="confirm-unsubscribe"
+                @click="change('unsubscribe')"
+              >
+                {{ text('仅关闭邮件', 'Turn off emails') }}
+              </button>
+              <button :disabled="busy" @click="removing = false">{{ text('返回', 'Back') }}</button>
+            </div>
+            <p v-if="error !== null && current === 'unsubscribe'" role="alert" class="accent">
+              {{ feedbackError }}
+            </p>
+          </div>
+          <p v-if="error !== null && current === 'resume'" role="alert" class="accent">
+            {{ feedbackError }}
+          </p>
+          <p v-if="reader.status === 'unsubscribed'" class="caption delivery-note">
+            {{
+              text(
+                '早晚刊邮件已关闭。仍可在线阅读，也可以随时重新开启。',
+                'Emails are off. Read online or turn delivery back on anytime.',
+              )
+            }}
+          </p>
+        </template>
+        <template
+          v-if="
+            showSettings && !(session && (reader.status === 'unsubscribed' || reader.suppressed))
+          "
+        >
           <template v-if="pilot">
-            <h2 class="title">{{ text('收刊偏好', 'Email preferences') }}</h2>
+            <h2 v-if="!session" class="title">{{ text('收刊偏好', 'Email preferences') }}</h2>
             <p class="caption delivery-note">
               {{
                 reader.sample_claimed
                   ? text(
-                      '这个邮箱已领取过样刊。可保存偏好，Demo 不会再次发刊。',
-                      'Sample already claimed. You can save preferences, but the demo will not send another copy.',
+                      '已领取样刊。更改偏好不会重复寄送。',
+                      'Sample claimed. Changes won’t send another copy.',
                     )
                   : text(
-                      'Demo 仅寄送一期样刊，不会每天发送。',
-                      'Choose the edition and email format for your one demo issue, then request your sample below.',
+                      'Demo 每个邮箱只寄一期样刊，不会每天发送。',
+                      'The demo sends one sample per address. No daily emails.',
                     )
               }}
             </p>
           </template>
-          <form @submit.prevent="change('preferences')">
+          <form @submit.prevent="change('preferences')" @change="current = 'view'">
             <fieldset :disabled="busy" class="fields">
               <ReaderPreferences v-model="prefs" />
               <div class="action-row">
@@ -528,9 +617,10 @@ function change(action: typeof current.value) {
                   type="button"
                   class="primary"
                   data-action="claim-sample"
+                  :aria-busy="busy && current === 'sample'"
                   @click="change('sample')"
                 >
-                  {{ text('保存并领取样刊', 'Save and get sample') }}
+                  {{ text('领取样刊', 'Get sample') }}
                 </button>
                 <button
                   type="submit"
@@ -540,17 +630,18 @@ function change(action: typeof current.value) {
                       : 'secondary'
                   "
                   data-action="preferences"
+                  :aria-busy="busy && current === 'preferences'"
                 >
                   {{
                     session?.mail_status === 'pending'
-                      ? text('开启收刊并保存', 'Enable delivery and save')
-                      : text('保存偏好', 'Save preferences')
+                      ? text('开启邮件并保存', 'Enable and save')
+                      : current === 'preferences' && error === null && !busy
+                        ? text('偏好已保存', 'Saved')
+                        : text('保存偏好', 'Save preferences')
                   }}
                 </button>
               </div>
-              <p v-if="pilot && !busy && current === 'preferences' && error === null" role="status">
-                {{ text('偏好已保存。', 'Preferences saved.') }}
-              </p>
+
               <p v-if="current === 'sample' && !busy" role="status">
                 {{
                   error !== null
@@ -572,7 +663,7 @@ function change(action: typeof current.value) {
             </fieldset>
           </form>
           <form
-            v-if="!reader.suppressed && (!pilot || paused)"
+            v-if="!session && !reader.suppressed && (!pilot || paused)"
             @submit.prevent="change(paused ? 'resume' : 'pause')"
           >
             <fieldset :disabled="busy" class="fields">
@@ -620,7 +711,7 @@ function change(action: typeof current.value) {
             </fieldset>
           </form>
         </template>
-        <div v-if="!session || ['active', 'paused'].includes(reader.status)" class="cancel">
+        <div v-if="!session" class="cancel">
           <button
             v-if="!removing"
             :disabled="busy"
@@ -636,10 +727,7 @@ function change(action: typeof current.value) {
           </button>
           <template v-else>
             <p>{{ text('确定停止接收全部早晚刊？', 'Stop receiving all editions?') }}</p>
-            <p
-              v-if="reader.billing_enabled && (!session || entitled || session.membership?.pending)"
-              class="caption"
-            >
+            <p v-if="reader.billing_enabled" class="caption">
               {{
                 text(
                   '退订邮件不会取消 Pro 测试会员的自动续订。',
@@ -665,7 +753,7 @@ function change(action: typeof current.value) {
             </p>
           </template>
         </div>
-        <p v-if="busy" role="status">{{ text('正在保存…', 'Saving…') }}</p>
+        <p v-if="busy && !session" role="status">{{ text('正在保存…', 'Saving…') }}</p>
       </section>
     </div>
     <section v-else-if="info" class="account" :aria-busy="busy">
@@ -799,6 +887,78 @@ function change(action: typeof current.value) {
 </template>
 
 <style>
+.membership button[aria-busy='true'] {
+  position: relative;
+  color: transparent;
+  text-decoration: none;
+}
+.membership button[aria-busy='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--ink);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: account-progress 0.8s linear infinite;
+}
+.membership .primary[aria-busy='true']::after {
+  border-color: var(--paper);
+  border-right-color: transparent;
+}
+@keyframes account-progress {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .membership button[aria-busy='true']::after {
+    animation: none;
+  }
+}
+.mail-line,
+.mail-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mail-switch {
+  font-size: var(--text-meta);
+  color: var(--muted);
+  min-height: 40px;
+  margin-block: -4px;
+}
+.mail-switch span {
+  width: 40px;
+  height: 24px;
+  background: #78746d;
+  border-radius: 14px;
+  padding: 3px;
+}
+.mail-switch span::after {
+  content: '';
+  display: block;
+  background: white;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+.mail-switch[aria-checked='true'] span {
+  background: var(--accent);
+}
+.mail-switch[aria-checked='true'] span::after {
+  transform: translateX(16px);
+}
+.mail-confirm {
+  font-size: var(--text-meta);
+  margin-block: 12px;
+  padding: 14px 0;
+  border-block: 1px solid var(--rule);
+}
 .membership .sample-result {
   margin-top: 12px;
 }

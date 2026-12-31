@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { ArrowLeftIcon } from '@heroicons/vue/24/outline'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { ArrowLeftIcon, CloudIcon, CheckIcon } from '@heroicons/vue/24/outline'
 import { useReaderText } from './readerText'
 import { accountReady, accountRequest, setSession, viewer } from './readerAccount'
 import { useOffers, type Offer } from './checkout'
@@ -20,8 +20,17 @@ export interface DialogEntry {
   plan?: Offer
   returning?: { owner: string; outcome: string }
 }
-const props = defineProps<{ start: DialogEntry; latest: Resource<Issue> }>()
-const emit = defineEmits<{ close: []; retry: [] }>()
+const props = defineProps<{
+  start: DialogEntry
+  latest: Resource<Issue>
+  syncState: 'guest' | 'syncing' | 'saved' | 'error'
+}>()
+const emit = defineEmits<{
+  close: []
+  retry: []
+  retrySync: []
+  settings: [tool: 'manage' | 'sort' | 'display']
+}>()
 const { text, en } = useReaderText()
 const { prices, unavailable, load } = useOffers()
 const login = ref<InstanceType<typeof ReaderLogin>>()
@@ -47,21 +56,17 @@ const heading = computed(() => {
     return login.value?.enteringCode
       ? text('输入验证码', 'Enter code')
       : text('登录 HotDay', 'Sign in')
-  return active.value ? text('会员中心', 'Membership') : text('我的账户', 'Account')
+  return text('我的账户', 'My account')
 })
 const status = computed(() => {
   const member = viewer.value?.membership
   if (member?.tier === 'pro') return ''
-  if (member?.pending) return text('待付款', 'Checkout pending')
+  if (member?.pending) return returned.value === 'success' ? '' : text('待付款', 'Checkout pending')
   if (member && ['past_due', 'unpaid', 'incomplete'].includes(member.status))
     return text('付款未完成', 'Payment incomplete')
-  return text('免费读者', 'Free reader')
+  return current.value.plan ? '' : text('免费读者', 'Free reader')
 })
-const expanded = computed(
-  () =>
-    reading.value ||
-    (view.value === 'account' && active.value && viewer.value?.mail_status !== 'unsubscribed'),
-)
+const expanded = computed(() => reading.value || (view.value === 'account' && active.value))
 watch(
   [view, active],
   ([page, pro]) => {
@@ -96,6 +101,9 @@ function reset(top = 0) {
     if (!showLogin.value) content.value.focus({ preventScroll: true })
   })
 }
+onMounted(() => {
+  if (view.value === 'account' && viewer.value) reset()
+})
 function push(next: DialogEntry, replace = false) {
   const prior = history.value[history.value.length - 1]?.view
   if (
@@ -174,8 +182,13 @@ function ready() {
         <button v-else @click="navigate('/read')">
           {{ text('最新一期', 'Latest') }}
         </button>
-        <button class="subscribe" data-action="subscribe" @click="navigate('/subscribe')">
-          {{ active ? text('会员中心', 'Account') : text('订阅', 'Subscribe') }}
+        <button
+          v-if="!active"
+          class="subscribe"
+          data-action="subscribe"
+          @click="navigate('/subscribe')"
+        >
+          {{ text('订阅', 'Subscribe') }}
         </button>
       </div>
       <button
@@ -250,6 +263,33 @@ function ready() {
           @close="emit('close')"
           @retry="emit('retry')"
         />
+        <footer class="layout-tools">
+          <div class="layout-status" role="status">
+            <component :is="syncState === 'saved' ? CheckIcon : CloudIcon" aria-hidden="true" />
+            <template v-if="syncState === 'error'">
+              {{ text('热榜设置未同步', 'Feed settings not synced') }}
+              <button class="utility" data-action="layout-retry" @click="emit('retrySync')">
+                {{ text('重试', 'Retry') }}
+              </button>
+            </template>
+            <template v-else>{{
+              syncState === 'saved'
+                ? text('热榜设置已同步', 'Feed settings synced')
+                : text('正在同步热榜设置…', 'Syncing feed settings…')
+            }}</template>
+          </div>
+          <nav :aria-label="text('热榜设置', 'Feed settings')">
+            <button data-action="layout-following" @click="emit('settings', 'manage')">
+              {{ text('管理关注', 'Following') }}
+            </button>
+            <button data-action="layout-sort" @click="emit('settings', 'sort')">
+              {{ text('板块排序', 'Boards') }}
+            </button>
+            <button data-action="layout-display" @click="emit('settings', 'display')">
+              {{ text('显示设置', 'Display') }}
+            </button>
+          </nav>
+        </footer>
       </template>
       <p v-else class="loading" role="status">{{ text('正在读取账户…', 'Checking account…') }}</p>
     </section>
@@ -357,7 +397,41 @@ function ready() {
   color: var(--muted);
   font-size: var(--text-meta);
 }
+.layout-tools,
+.layout-status,
+.layout-tools nav {
+  display: flex;
+  align-items: center;
+  gap: 0 18px;
+  flex-wrap: wrap;
+}
+.layout-tools {
+  justify-content: space-between;
+  margin-top: 22px;
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+  font-size: var(--text-meta);
+}
+.layout-tools button {
+  min-height: 40px;
+}
+.layout-tools button:hover {
+  color: var(--accent);
+}
+.layout-status {
+  gap: 6px;
+  min-height: 32px;
+  color: var(--muted);
+}
+.layout-status svg {
+  width: 17px;
+}
 @media (max-width: 600px) {
+  .layout-tools nav {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0 8px;
+  }
   .dialog-page :deep(.read .feature) {
     gap: 14px;
     grid-template-columns: minmax(0, 1fr) 24%;

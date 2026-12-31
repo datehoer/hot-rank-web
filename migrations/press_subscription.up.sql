@@ -99,3 +99,9 @@ CREATE TABLE IF NOT EXISTS reader_sessions (
  account_id text NOT NULL UNIQUE, expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reader_session_expiry ON reader_sessions(expires_at);
+
+-- Reader display preferences survive session rotation and email unsubscribe.
+CREATE TABLE IF NOT EXISTS reader_layouts (
+ subscriber_id bigint PRIMARY KEY REFERENCES subscribers ON DELETE CASCADE,
+ layout jsonb NOT NULL CHECK(jsonb_typeof(layout) = 'object')
+);

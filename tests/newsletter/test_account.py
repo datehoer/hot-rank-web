@@ -71,6 +71,8 @@ def test_code_signin_does_not_subscribe_and_is_single_use(client, store, inbox):
     )
     assert result["authenticated"] and result["mail_status"] == "pending"
     assert result["membership"] is None and result["email"] == "r***@example.test"
+    assert result["layout"] is None and result["reader"]["billing_enabled"] is False
+    assert result["reader"]["email"] == result["email"] and EMAIL not in str(result)
     assert rows(store, "SELECT status, confirmed_at FROM subscribers") == [
         {"status": "pending", "confirmed_at": None}
     ]
@@ -171,6 +173,7 @@ def test_account_rotation_and_same_origin(online, store):
         r["account_id"] for r in rows(store, "SELECT account_id FROM reader_sessions")
     ] == [other["account_id"]]
     invalid = {
+        "auth/layout": {"changes": {"dark": True}},
         "auth/enroll": {"plan": "sample"},
         "auth/manage": {"action": "view"},
         "auth/billing/status": {},
@@ -190,6 +193,99 @@ def test_account_rotation_and_same_origin(online, store):
         assert wrong.status_code == 403
     assert api.get(API + "auth/session").json() == other
     assert len(sent) == 2
+
+
+def test_layout_follows_reader_across_devices_and_account_switches(
+    client, store, inbox
+):
+    client.headers["Origin"] = store.base
+    post(client, "auth/layout", 401, changes={"dark": True})
+    first = post(client, "auth/verify", **begin(client, inbox))
+    client.headers[HEADER] = first["account_id"]
+    layout = {
+        "order": ["少数派", "B站", "Hacker News"],
+        "hidden": ["B站"],
+        "following": ["Hacker News"],
+        "columns": 5,
+        "wrap": True,
+        "dark": True,
+        "banner": False,
+        "locale": "en",
+    }
+    initial = post(client, "auth/layout", initialize=True, changes=layout)
+    assert initial == {"layout": layout}
+    assert client.get(API + "auth/session").json() == {**first, "layout": layout}
+    assert not rows(store, "SELECT * FROM deliveries")
+    assert not rows(store, "SELECT * FROM stripe_test_memberships")
+    assert len(inbox.messages()) == 1
+    store.migrate()
+    with TestClient(client.app, headers={"Origin": store.base}) as second:
+        same = post(second, "auth/verify", **begin(second, inbox))
+        second.headers[HEADER] = same["account_id"]
+        assert same["account_id"] != first["account_id"] and same["layout"] == layout
+        assert (
+            post(second, "auth/layout", initialize=True, changes={"dark": False})
+            == initial
+        )
+        # Explicit default values and empty lists must clear existing settings.
+        changes = {"following": [], "dark": False, "columns": 0, "locale": "zh"}
+        expected = {**layout, **changes}
+        assert post(second, "auth/layout", changes=changes) == {"layout": expected}
+        assert client.get(API + "auth/session").json()["layout"] == expected
+        post(second, "auth/logout")
+        post(second, "auth/layout", 401, changes={"order": []})
+    other = post(client, "auth/verify", **begin(client, inbox, "other@example.test"))
+    assert other["layout"] is None
+    client.headers[HEADER] = other["account_id"]
+    assert post(client, "auth/layout", changes={"columns": 6}) == {
+        "layout": {
+            "order": [],
+            "hidden": [],
+            "following": [],
+            "columns": 6,
+            "dark": False,
+            "wrap": False,
+            "banner": True,
+            "locale": "zh",
+        }
+    }
+    assert len(rows(store, "SELECT * FROM reader_layouts")) == 2
+
+
+def test_layout_validates_patches_and_merges_concurrent_edits(online, store):
+    api, sent, _ = online
+    account = login(api, sent)
+    for change in [
+        {"following": ["name"] * 2},
+        {"order": [""]},
+        {"hidden": [" "]},
+        {"hidden": ["a\x00b"]},
+        {"order": ["x" * 121]},
+        {"following": [str(n) for n in range(257)]},
+        {"order": [123]},
+        {"order": "board"},
+        {"columns": "1"},
+        {"columns": -1},
+        {"columns": 7},
+        {"columns": True},
+        {"banner": 1},
+        {"dark": None},
+        {"wrap": "true"},
+        {"locale": "fr"},
+        {"email": "bad@example.org"},
+        {"mail_status": "active"},
+    ]:
+        post(api, "auth/layout", 422, changes=change)
+    post(api, "auth/layout", 422, changes={}, initialize="yes")
+    post(api, "auth/layout", 422, changes={}, subscriber_id=1)
+    assert api.get(API + "auth/session").json() == account
+    updates = [{"order": ["x" * 120]}, {"following": [str(n) for n in range(256)]}]
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda patch: post(api, "auth/layout", changes=patch), updates))
+    current = api.get(API + "auth/session").json()["layout"]
+    assert current["order"] == updates[0]["order"]
+    assert current["following"] == updates[1]["following"]
+    assert not rows(store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL")
 
 
 @pytest.mark.parametrize("mail_status", ["pending", "unsubscribed"])
@@ -223,11 +319,16 @@ def test_login_checkout_and_unsubscribed_recovery(online, store):
     api, sent, stripe = online
     account = login(api, sent)
     assert account["membership"]["tier"] == "free"
-    assert post(api, "auth/manage", action="view")["status"] == "pending"
+    assert account["reader"] == post(api, "auth/manage", action="view")
+    assert account["reader"]["status"] == "pending"
+    assert "reader@example.org" not in str(account)
+    saved = post(api, "auth/layout", changes={"hidden": ["微博"]})
     assert post(api, "auth/billing/status") == account["membership"]
     post(api, "auth/manage", 409, action="free_sample")
     active = post(api, "auth/enroll", plan="year")
     assert active["mail_status"] == "active"
+    assert active["layout"] == saved["layout"]
+    assert active["reader"] == post(api, "auth/manage", action="view")
     assert not rows(store, "SELECT * FROM deliveries") and not stripe.checkouts
     post(api, "auth/manage", 403, action="preferences", format="full")
     post(api, "auth/billing/checkout", 422, token="invalid", plan="year")
@@ -249,6 +350,9 @@ def test_login_checkout_and_unsubscribed_recovery(online, store):
     post(api, "auth/logout")
     store.freeze(store.now() + timedelta(minutes=1))
     again = login(api, sent)
+    assert again["layout"] == saved["layout"]
+    assert again["reader"] == post(api, "auth/manage", action="view")
+    assert again["reader"]["billing_only"] and again["reader"]["format"] == "full"
     assert (
         again["membership"]["tier"] == "pro" and again["mail_status"] == "unsubscribed"
     )

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { pressRequest, statusCode, useIssueText, useReaderTask } from './newsletter'
 import { useReaderText } from './readerText'
-import { dollars, openCheckout, paidPlan, type Offer, type Plan, type Prices } from './checkout'
-import { accountRequest, updateAccount, type Account } from './readerAccount'
+import { dollars, openCheckout, paidPlan, type Offer, type Plan } from './checkout'
+import { accountRequest, updateAccount, type Account, type Membership } from './readerAccount'
 import SubscriptionPlans from './SubscriptionPlans.vue'
 import TestCard from './TestCard.vue'
 
@@ -22,15 +22,17 @@ const emit = defineEmits<{
   sample: []
   preview: []
   scrollTop: []
-  reactivate: []
 }>()
 const { text } = useReaderText()
 const { date } = useIssueText()
-const { busy, error, run } = useReaderTask()
+const { busy: working, error, run } = useReaderTask()
+const leaving = ref(false)
+const operation = ref<'status' | 'checkout' | 'abandon' | 'renewal'>('status')
+const busy = computed(() => working.value || leaving.value)
 const labels = computed(() => ({
   free: text('尚未开通', 'No subscription'),
-  trialing: text('试用中', 'Trial'),
-  active: text('会员有效', 'Active'),
+  trialing: text('免费试用中', 'Free trial'),
+  active: text('已开通', 'Active'),
   past_due: text('测试付款逾期', 'Test payment overdue'),
   canceled: text('已到期', 'Ended'),
   incomplete: text('测试付款未完成', 'Test payment incomplete'),
@@ -38,16 +40,16 @@ const labels = computed(() => ({
   paused: text('会员已暂停', 'Membership paused'),
   incomplete_expired: text('测试付款已过期', 'Test checkout expired'),
 }))
-interface Membership {
-  tier: 'free' | 'pro'
-  status: keyof typeof labels.value
-  plan: Plan | null
-  period_end: string | null
-  cancel_at_period_end: boolean
-  prices: Prices
-  pending: Plan | null
-}
-const member = ref<Membership>()
+const member = ref<Membership | undefined>(props.session?.membership ?? undefined)
+watch(
+  () => props.session?.membership,
+  (next) => {
+    if (next && !busy.value) {
+      if (next.cancel_at_period_end !== member.value?.cancel_at_period_end) confirming.value = false
+      member.value = next
+    }
+  },
+)
 const choice = ref<Offer | undefined>(props.returning ? undefined : props.plan)
 const confirming = ref(false)
 const renewalButton = ref<HTMLButtonElement>()
@@ -65,7 +67,10 @@ const mismatch = computed(
   () => !!member.value?.pending && !!choice.value && member.value.pending !== choice.value,
 )
 const allowSample = computed(() => props.canReceive && !props.claimed)
-const receipt = ref(false)
+const trial = computed(() => member.value?.status === 'trialing')
+const period = computed(() => (member.value?.period_end ? date(member.value.period_end) : ''))
+const receipt = ref(props.returning === 'success')
+const verifyingReturn = ref(receipt.value)
 const pending = computed(() => !!member.value?.pending)
 let mounted = true
 let refresh: number | undefined
@@ -89,8 +94,9 @@ function request(path: string, fields: object = {}) {
 }
 function storeStatus(next: Membership) {
   if (!mounted) return
-  receipt.value =
-    member.value?.tier !== 'pro' && props.returning === 'success' && next.tier === 'pro'
+  // A successful redirect alone never proves payment. Once Stripe has
+  // confirmed that the old checkout is still open, it is safe to resume it.
+  verifyingReturn.value = false
   member.value = next
   if (props.session) updateAccount(props.session.account_id, { membership: next })
   emit('entitled', next.tier === 'pro')
@@ -99,18 +105,21 @@ function storeStatus(next: Membership) {
   if (props.returning === 'success' && next.pending && checks++ < 3)
     refresh = window.setTimeout(() => update('status'), 1800)
 }
-function update(action: 'status' | 'checkout' | 'abandon' | 'renewal') {
+function update(action: typeof operation.value) {
   if (busy.value) return
   window.clearTimeout(refresh)
+  operation.value = action
   void run(async () => {
     conflict.value = false
-    confirming.value = false
     try {
       if (action === 'checkout') {
         const plan = selected.value
         if (paidPlan(plan) && !props.billingOnly) {
           const account = props.session
-          if (mounted) await openCheckout(props.token, plan, () => mounted, account?.account_id)
+          if (mounted) {
+            await openCheckout(props.token, plan, () => mounted, account?.account_id)
+            leaving.value = mounted
+          }
         }
         return
       }
@@ -118,12 +127,12 @@ function update(action: 'status' | 'checkout' | 'abandon' | 'renewal') {
         action === 'renewal' ? { cancel_at_period_end: !member.value?.cancel_at_period_end } : {}
       const switchTo = mismatch.value ? choice.value : undefined
       storeStatus(await request(action, fields))
+      confirming.value = false
+      if (action !== 'status') receipt.value = false
       if (action === 'abandon') choose(switchTo)
     } catch (err) {
-      if (statusCode(err) !== 409 || action === 'status') {
-        emit('entitled', false)
-        throw err
-      }
+      if (statusCode(err) !== 409 || action === 'status') throw err
+      confirming.value = false
       storeStatus(await request('status'))
       conflict.value = true
     }
@@ -136,10 +145,16 @@ function choose(plan?: Offer) {
   else window.scrollTo(0, 0)
 }
 function restore(event: PageTransitionEvent) {
-  if (event.persisted) update('status')
+  if (event.persisted) {
+    leaving.value = false
+    update('status')
+  }
 }
 onMounted(() => {
-  update('status')
+  // The login response already contains the local plan and prices. Only check
+  // with Stripe if there is an order, a membership, or a return to reconcile.
+  if (!member.value || member.value.pending || member.value.plan || props.returning)
+    update('status')
   window.addEventListener('pageshow', restore)
 })
 onBeforeUnmount(() => {
@@ -166,7 +181,7 @@ onBeforeUnmount(() => {
             : billingOnly
               ? text('会员续订', 'Renewal')
               : paidPlan(selected) || mismatch
-                ? text('确认订阅', 'Review plan')
+                ? text('确认订单', 'Review order')
                 : !changing && (selected === 'sample' || claimed)
                   ? text('免费样刊', 'Free sample')
                   : text('订阅方案', 'Plans')
@@ -175,6 +190,7 @@ onBeforeUnmount(() => {
       <button
         class="caption"
         data-action="billing-refresh"
+        :aria-busy="busy && operation === 'status'"
         :disabled="busy"
         @click="update('status')"
       >
@@ -196,12 +212,22 @@ onBeforeUnmount(() => {
         }}
       </template>
     </p>
-    <p v-else-if="busy" role="status">{{ text('正在核对订单…', 'Checking your order…') }}</p>
+    <p v-else-if="busy && !member" role="status">
+      {{ text('正在核对订单…', 'Checking your order…') }}
+    </p>
     <p v-else-if="conflict" role="status">
       {{ text('订单状态有变化，已更新。', 'Your order has been updated.') }}
     </p>
-    <template v-if="member && error === null">
-      <template v-if="canChoose && (!billingOnly || pending)">
+    <template v-if="member && error !== 410">
+      <p v-if="pending && verifyingReturn" role="status">
+        {{
+          text(
+            '正在确认付款结果，请勿重复付款。如等待过久，请刷新状态。',
+            'Confirming checkout. Do not pay again. Refresh if this takes a while.',
+          )
+        }}
+      </p>
+      <template v-else-if="canChoose && (!billingOnly || pending)">
         <template v-if="mismatch && member.pending && choice">
           <h3>{{ text('有一笔未完成的订单', 'An earlier checkout is still open') }}</h3>
           <p>{{ text('未付订单', 'Open order') }} · {{ price(member.pending) }}</p>
@@ -214,6 +240,7 @@ onBeforeUnmount(() => {
               class="primary"
               :disabled="busy"
               data-action="billing-switch"
+              :aria-busy="busy && operation === 'abandon'"
               @click="update('abandon')"
             >
               {{ text('放弃旧订单，继续新选择', 'Discard old order and continue') }}
@@ -238,21 +265,13 @@ onBeforeUnmount(() => {
           </div>
           <p v-if="pending" role="status">
             {{
-              returning === 'success'
-                ? text(
-                    '正在等待付款确认，请稍后刷新状态。',
-                    'Awaiting confirmation. Refresh in a moment.',
-                  )
-                : text(
-                    '这笔订单还未付款，会员尚未开通。',
-                    'Payment is still pending. Your membership has not started.',
-                  )
+              text('尚未付款，会员未开通。', 'Payment pending. Your membership has not started.')
             }}
           </p>
           <p class="caption">
             {{
               text(
-                'Stripe 将按所选周期模拟续订。请使用测试卡，不会实际扣款。',
+                '请使用 Stripe 测试卡。首次付款和自动续费均为模拟，不会真实扣款。',
                 'Stripe simulates renewal. Use a test card only. No real charges.',
               )
             }}
@@ -260,7 +279,7 @@ onBeforeUnmount(() => {
           <p v-if="session && !claimed && !billingOnly" class="caption">
             {{
               text(
-                '付款后可在会员中心领取一期样刊，不会自动发刊。',
+                '开通后可在账户里领取一期样刊。',
                 'Claim one sample in your account after checkout. Payment does not start delivery.',
               )
             }}
@@ -272,6 +291,12 @@ onBeforeUnmount(() => {
               class="primary"
               :disabled="busy"
               data-action="billing-checkout"
+              :aria-busy="busy && operation === 'checkout'"
+              :aria-label="
+                busy && operation === 'checkout'
+                  ? text('正在打开测试付款…', 'Opening test checkout…')
+                  : undefined
+              "
               @click="update('checkout')"
             >
               {{
@@ -285,9 +310,10 @@ onBeforeUnmount(() => {
               :disabled="busy"
               class="secondary"
               data-action="billing-abandon"
+              :aria-busy="busy && operation === 'abandon'"
               @click="update('abandon')"
             >
-              {{ text('放弃本次付款', 'Discard checkout') }}
+              {{ text('取消待付订单', 'Cancel pending order') }}
             </button>
             <button v-else class="secondary" :disabled="busy" @click="choose()">
               {{ text('更换方案', 'Change plan') }}
@@ -345,79 +371,50 @@ onBeforeUnmount(() => {
         </template>
       </template>
       <template v-else>
-        <p v-if="receipt" role="status" class="accent">
-          {{
-            text('测试付款成功，会员已开通', 'Test checkout complete. Your membership is active.')
-          }}
-        </p>
-        <dl class="billing-facts">
-          <dt>{{ text('会员状态', 'Status') }}</dt>
-          <dd role="status">
+        <div class="plan-summary" role="status">
+          <strong v-if="trial && member.tier === 'pro'">{{
+            text('本期 $0', '$0 this period')
+          }}</strong>
+          <strong v-else-if="member.plan">{{ price(member.plan) }}</strong>
+          <span class="accent">
             {{
               member.tier === 'free' && ['active', 'trialing'].includes(member.status)
                 ? text('本期已结束，等待更新', 'Period ended, awaiting update')
-                : labels[member.status]
+                : receipt && member.status === 'active'
+                  ? text('测试付款成功', 'Test payment complete')
+                  : labels[member.status]
             }}
-          </dd>
-          <template v-if="member.plan">
-            <dt>{{ text('订阅方案', 'Plan') }}</dt>
-            <dd>{{ price(member.plan) }}</dd>
-          </template>
-          <template v-if="canRenew && member.period_end">
-            <dt>
-              {{
-                member.status === 'trialing'
-                  ? text('试用至', 'Trial ends')
-                  : member.cancel_at_period_end || member.status !== 'active'
-                    ? text('本期至', 'Period ends')
-                    : text('下次续订', 'Next renewal')
-              }}
-            </dt>
-            <dd>{{ date(member.period_end) }}</dd>
-          </template>
-          <template v-if="canRenew">
-            <dt>{{ text('自动续订', 'Auto-renewal') }}</dt>
-            <dd>
-              {{ member.cancel_at_period_end ? text('已关闭', 'Off') : text('已开启', 'On') }}
-            </dd>
-          </template>
-          <template v-if="session && member.tier === 'pro'">
-            <dt>{{ text('邮件收刊', 'Delivery') }}</dt>
-            <dd>
-              {{
-                session.suppressed
-                  ? text('已停止', 'Disabled')
-                  : {
-                      pending: text('未开启', 'Off'),
-                      active: text('已开启', 'On'),
-                      paused: text('已暂停', 'Paused'),
-                      unsubscribed: text('已退订', 'Unsubscribed'),
-                    }[session.mail_status]
-              }}
-            </dd>
-          </template>
-        </dl>
-        <template v-if="session?.mail_status === 'unsubscribed' && member.tier === 'pro'">
-          <button
-            v-if="!session.suppressed"
-            :disabled="sending"
-            class="accent"
-            data-action="reactivate"
-            @click="emit('reactivate')"
-          >
-            {{ text('重新启用收刊', 'Re-enable delivery') }}
-          </button>
-        </template>
+          </span>
+        </div>
         <template v-if="canRenew">
+          <div class="renewal" v-if="member.tier === 'pro'">
+            <p v-if="trial && period">{{ text('试用至 ', 'Trial ends ') + period }}</p>
+            <p v-if="member.cancel_at_period_end">
+              {{ text('自动续费已关闭。', 'Auto-renewal is off.') }}
+              {{
+                trial
+                  ? text('试用结束后不会扣款。', 'No payment follows the trial.')
+                  : period
+                    ? text('会员可用至 ', 'Access until ') + period
+                    : text('会员可用至本期结束。', 'Access lasts until the end of this period.')
+              }}
+            </p>
+            <p v-else-if="trial && member.plan">
+              {{
+                text('到期后自动续费，', 'After the trial, renews automatically at ') +
+                price(member.plan)
+              }}
+            </p>
+            <p v-else>
+              {{
+                period
+                  ? text('下次自动续费 · ', 'Renews automatically on ') + period
+                  : text('自动续费已开启。', 'Auto-renewal is on.')
+              }}
+            </p>
+          </div>
           <p class="caption">
-            {{
-              member.cancel_at_period_end
-                ? text('本期结束后将停止续订。', 'Your membership ends after this period.')
-                : text(
-                    '测试会员不会实际扣款。退订邮件不影响续订。',
-                    'No real charges. Turning off emails does not cancel renewal.',
-                  )
-            }}
+            {{ text('这是测试订阅，不会实际扣款。', 'Test subscription. No real charges.') }}
           </p>
           <button
             v-if="!confirming"
@@ -429,17 +426,17 @@ onBeforeUnmount(() => {
           >
             {{
               member.cancel_at_period_end
-                ? text('恢复自动续订', 'Resume renewal')
-                : text('取消自动续订', 'Cancel renewal')
+                ? text('恢复自动续费', 'Resume renewal')
+                : text('关闭自动续费', 'Cancel renewal')
             }}
           </button>
           <template v-else>
             <p role="status">
               {{
                 member.cancel_at_period_end
-                  ? text('到期后继续按原方案模拟续订？', 'Resume test renewal on the same plan?')
+                  ? text('确认按原方案恢复自动续费？', 'Resume test renewal on the same plan?')
                   : text(
-                      '确定停止自动续订？会员权益将保留到本期结束。',
+                      '关闭后，本期会员到期即结束。',
                       'Stop renewal? Access continues until the end of the period.',
                     )
               }}
@@ -449,17 +446,23 @@ onBeforeUnmount(() => {
                 ref="confirmButton"
                 class="primary"
                 data-action="billing-confirm"
+                :aria-busy="busy && operation === 'renewal'"
                 :disabled="busy"
                 @click="update('renewal')"
               >
                 {{
                   member.cancel_at_period_end
                     ? text('确认恢复', 'Confirm renewal')
-                    : text('确认取消续订', 'Confirm cancellation')
+                    : text('确认关闭', 'Confirm cancellation')
                 }}
               </button>
-              <button class="secondary" data-action="billing-back" @click="confirmRenewal(false)">
-                {{ text('保持现状', 'Keep current setting') }}
+              <button
+                class="secondary"
+                data-action="billing-back"
+                :disabled="busy"
+                @click="confirmRenewal(false)"
+              >
+                {{ text('返回', 'Keep current setting') }}
               </button>
             </div>
           </template>
@@ -496,23 +499,26 @@ onBeforeUnmount(() => {
 .plan-line strong {
   font: 700 19px/26px var(--serif);
 }
-.billing .billing-facts {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+.plan-summary {
+  display: flex;
   align-items: baseline;
-  gap: 12px;
-  margin: 0;
-  padding: 14px 0;
-  border-block: 1px solid var(--rule);
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }
-.billing-facts dt {
-  color: var(--muted);
+.plan-summary strong {
+  font: 700 24px/1.4 var(--serif);
+}
+.plan-summary span {
   font-size: var(--text-meta);
-}
-.billing-facts dd {
-  text-align: right;
   font-weight: 500;
+}
+.renewal {
+  border-top: 1px solid var(--rule);
+  padding-top: 14px;
   font-variant-numeric: tabular-nums;
+}
+.renewal p + p {
+  margin-top: 6px;
 }
 .billing > button {
   justify-self: start;

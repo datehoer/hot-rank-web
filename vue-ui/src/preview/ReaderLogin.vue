@@ -13,6 +13,8 @@ const ticket = pendingLogin
 if (ticket.value && Date.now() - ticket.value.sentAt >= 600_000) ticket.value = undefined
 const email = ref(ticket.value?.address ?? '')
 const code = ref('')
+const cursor = ref(0)
+const activeDigit = computed(() => Math.min(cursor.value, code.value.length, 5) + 1)
 const editing = ref(false)
 const resent = ref(false)
 const challenge = ref<MailChallenge>()
@@ -47,8 +49,8 @@ const intro = computed(() => {
     )
   }
   return text(
-    '用邮箱验证码登录，即可查看和管理订阅。',
-    'Sign in with an email code to view and manage your subscription.',
+    '用邮箱验证码登录，同步热榜设置并管理订阅。',
+    'Sign in with an email code to sync your feed and manage subscriptions.',
   )
 })
 const retryText = computed(() => {
@@ -161,6 +163,45 @@ async function send() {
   answerField.value?.focus()
 }
 
+function trackCursor() {
+  cursor.value = codeField.value?.selectionStart ?? code.value.length
+}
+
+function placeCursor(event: MouseEvent) {
+  const field = codeField.value
+  if (!field || field.selectionStart !== field.selectionEnd) return
+  const rect = field.getBoundingClientRect()
+  const index = Math.max(0, Math.floor((6 * (event.clientX - rect.left)) / rect.width))
+  field.setSelectionRange(index, index)
+  trackCursor()
+}
+
+function inputCode() {
+  const field = codeField.value
+  if (!field || busy.value || exhausted.value) return
+  const digits = field.value.normalize('NFKC').replace(/[^0-9]/g, '')
+  if (digits !== field.value) field.value = digits
+  trackCursor()
+  if (digits === code.value) return
+  error.value = null
+  code.value = digits
+  if (digits.length === 6) void verify()
+}
+
+function pasteCode(event: ClipboardEvent) {
+  const field = codeField.value
+  const raw = event.clipboardData?.getData('text/plain')
+  if (!field || !raw || field.readOnly) return
+  // Replace a partially entered code, even when the clipboard contains spaces.
+  const digits = raw.normalize('NFKC').replace(/[^0-9]/g, '')
+  if (digits.length < 6) return
+  event.preventDefault()
+  if (digits.length === 6) {
+    field.value = digits
+    inputCode()
+  }
+}
+
 async function verify() {
   const current = ticket.value
   if (
@@ -202,13 +243,11 @@ async function verify() {
     </p>
     <p v-else class="caption">{{ intro }}</p>
     <template v-if="enteringCode">
-      <label for="login-code">
-        {{ text('6 位验证码', 'Six-digit code') }}
+      <div class="code-entry">
         <input
           id="login-code"
           ref="codeField"
-          v-model.trim="code"
-          class="digits"
+          :value="code"
           type="text"
           name="code"
           inputmode="numeric"
@@ -217,11 +256,24 @@ async function verify() {
           maxlength="6"
           required
           :readonly="busy || exhausted"
-          :aria-describedby="warning ? 'login-destination login-error' : 'login-destination'"
+          :aria-label="text('6 位验证码', 'Six-digit code')"
+          :aria-describedby="
+            warning ? 'login-destination login-error' : 'login-destination code-hint'
+          "
           :aria-invalid="verifying && error === 400"
-          @input="error = null"
+          @input="inputCode"
+          @paste="pasteCode"
+          @keyup="trackCursor"
+          @click="placeCursor"
         />
-      </label>
+        <span
+          v-for="n in 6"
+          :key="n"
+          aria-hidden="true"
+          :class="{ filled: n <= code.length, current: n === activeDigit }"
+          >{{ code[n - 1] }}</span
+        >
+      </div>
     </template>
     <template v-else>
       <label for="login-email">
@@ -264,13 +316,21 @@ async function verify() {
     </template>
     <p v-if="warning" id="login-error" class="caption accent" role="alert">{{ warning }}</p>
     <template v-if="enteringCode">
+      <p v-if="!warning" id="code-hint" class="caption" role="status">
+        {{
+          busy && verifying
+            ? text('正在登录…', 'Signing in…')
+            : text('输入或粘贴 6 位数字后自动登录。', 'Type or paste 6 digits to sign in.')
+        }}
+      </p>
       <button
+        v-if="verifying && error !== null && code.length === 6 && !exhausted"
         type="submit"
         class="primary"
-        data-action="login-verify"
-        :disabled="busy || exhausted"
+        data-action="login-retry"
+        :disabled="busy"
       >
-        {{ busy && verifying ? text('登录中…', 'Signing in…') : text('登录', 'Sign in') }}
+        {{ text('重试登录', 'Try again') }}
       </button>
       <div class="row spread caption">
         <button type="button" data-action="login-edit" :disabled="busy" @click="switchStep(true)">
@@ -339,11 +399,41 @@ label {
 .reader-login input::placeholder {
   color: var(--muted);
 }
-.reader-login .digits {
-  letter-spacing: 0.32em;
-  font-size: 22px;
+.code-entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(8px, 2vw, 14px);
+}
+.reader-login .code-entry input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: text;
+}
+.code-entry span {
+  height: 50px;
+  border-bottom: 2px solid var(--rule);
+  color: var(--ink);
+  font-size: 28px;
+  line-height: 48px;
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+.code-entry .filled {
+  border-color: var(--ink);
+}
+.code-entry:focus-within .current,
+.code-entry input[aria-invalid='true'] ~ span {
+  border-color: var(--accent);
+}
+#code-hint {
+  text-align: center;
+  text-wrap: balance;
 }
 .reader-login .accent {
   color: var(--accent);

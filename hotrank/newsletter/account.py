@@ -2,7 +2,7 @@
 
 import hmac
 from secrets import randbelow, token_urlsafe
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
@@ -13,7 +13,8 @@ from fastapi import (
     Response,
 )
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from psycopg2.extras import Json
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import db, mail, public_mail, readers
 from .sandbox import Rejected
@@ -33,6 +34,37 @@ class Enrollment(BaseModel):
     model_config = ConfigDict(extra="forbid")
     plan: Literal["sample", "month", "year"]
     lang: Literal["zh", "en"] = "zh"
+
+
+Board = Annotated[
+    str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f\x7f]+$")
+]
+Boards = Annotated[list[Board], Field(max_length=256)]
+
+
+class Layout(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    order: Boards = Field(default_factory=list)
+    hidden: Boards = Field(default_factory=list)
+    following: Boards = Field(default_factory=list)
+    columns: int = Field(default=0, ge=0, le=6)
+    wrap: bool = False
+    dark: bool = False
+    banner: bool = True
+    locale: Literal["zh", "en"] = "zh"
+
+    @field_validator("order", "hidden", "following")
+    @classmethod
+    def valid_boards(cls, names: list[str]) -> list[str]:
+        if any(not name.strip() for name in names) or len(names) != len(set(names)):
+            raise ValueError("invalid board list")
+        return names
+
+
+class LayoutUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    changes: Layout
+    initialize: bool = False
 
 
 def login_digest(challenge, code):
@@ -92,25 +124,38 @@ def _start(request, tasks, data):
     return {"request": challenge}
 
 
+def _layout(cur, sid):
+    cur.execute("SELECT layout FROM reader_layouts WHERE subscriber_id=%s", (sid,))
+    row = cur.fetchone()
+    return row["layout"] if row else None
+
+
 def _snapshot(cur, reader, billing_enabled):
+    sid = reader["id"]
+    summary = readers._summary(cur, sid)
+    summary["billing_enabled"] = billing_enabled
     membership = None
     if billing_enabled:
         from .billing import _view
 
         cur.execute(
             "SELECT * FROM stripe_test_memberships WHERE subscriber_id=%s",
-            (reader["id"],),
+            (sid,),
         )
         membership = _view(cur.fetchone())
+        if summary["status"] == "unsubscribed" and readers._has_membership(cur, sid):
+            summary["billing_only"] = True
     return {
         "authenticated": True,
         "account_id": reader["account_id"],
-        "email": readers._mask(reader["email"]),
-        "mail_status": reader["status"],
-        "suppressed": bool(reader["suppressed"]),
-        "sample_claimed": readers._sample_claimed(cur, reader["id"]),
+        "email": summary["email"],
+        "mail_status": summary["status"],
+        "suppressed": summary["suppressed"],
+        "sample_claimed": summary["sample_claimed"],
         "billing_enabled": billing_enabled,
         "membership": membership,
+        "reader": summary,
+        "layout": _layout(cur, sid),
     }
 
 
@@ -245,6 +290,28 @@ def router(store, stripe):
     @routes.post("/enroll")
     def enroll(request: Request, data: Enrollment):
         return _enroll(request, data)
+
+    @routes.post("/layout")
+    def layout(request: Request, data: LayoutUpdate):
+        with store.tx() as cur:
+            sid = _session(cur, request)["id"]
+            # Only a new row gets defaults. Applying the patch inside the upsert
+            # preserves unrelated edits made concurrently by another device.
+            cur.execute(
+                """INSERT INTO reader_layouts(subscriber_id, layout) VALUES (%s, %s)
+                   ON CONFLICT (subscriber_id) DO UPDATE
+                   SET layout=reader_layouts.layout || %s::jsonb WHERE NOT %s
+                   RETURNING layout""",
+                (
+                    sid,
+                    Json(data.changes.model_dump()),
+                    Json(data.changes.model_dump(exclude_unset=True)),
+                    data.initialize,
+                ),
+            )
+            row = cur.fetchone()
+            # A late first-login import never overwrites an existing layout.
+            return {"layout": row["layout"] if row else _layout(cur, sid)}
 
     @routes.post("/manage")
     def manage(request: Request, tasks: BackgroundTasks, data: readers.ReaderAction):

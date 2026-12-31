@@ -13,7 +13,7 @@ py=.venv-press/bin
 (
   cd vue-ui
   files=(src/preview/{HotDayReader,IssueCover,PressLibrary,ReaderBilling,ReaderDialog,ReaderHeader,ReaderLogin,ReaderPreferences,ReaderSubscription,SubscriptionForm,SubscriptionPlans,TestCard,ToolSheet}.vue
-         src/preview/{newsletter,readerMotion,checkout,readerAccount}.ts src/press-admin/*.{ts,vue})
+         src/preview/{newsletter,readerMotion,checkout,readerAccount,readerLayout}.ts src/press-admin/*.{ts,vue})
   npm run type-check
   node_modules/.bin/eslint "${files[@]}"
   node_modules/.bin/oxlint -D correctness "${files[@]}" press-local.mjs preview.mjs

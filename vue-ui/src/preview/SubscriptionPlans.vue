@@ -28,7 +28,7 @@ const saving = computed(() =>
       <p class="caption">
         {{
           text(
-            '可选早刊、晚刊和 PDF 附件，随时关闭续订。',
+            '可选早刊、晚刊和 PDF 附件，可随时关闭自动续费。',
             'Choose an edition and receive a PDF attachment. Cancel renewal anytime.',
           )
         }}
@@ -61,7 +61,7 @@ const saving = computed(() =>
       <p class="caption">
         {{
           text(
-            'Stripe 测试付款和续订，不会实际扣款。',
+            'Stripe 测试付款和续费，不会实际扣款。',
             'Stripe test checkout and renewal. No real charges.',
           )
         }}
