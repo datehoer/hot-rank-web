@@ -82,13 +82,24 @@ def test_reader_dialog_layout_and_keyboard_exit(store, inbox, width):
         code = re.search(r"(?<!\d)\d{6}(?!\d)", message)
         assert code
         field.fill(code[0])
-        check_dialog(dialog, "billing-checkout", "logout")
+        check_dialog(dialog, "billing-checkout", "dialog-back")
 
         action(dialog, "billing-checkout").click()
         page.wait_for_url("https://checkout.stripe.com/**")
         stripe.complete(status="active")
         page.goto(stripe.form["success_url"])
-        check_dialog(dialog, "billing-cancel", "claim-sample", "preferences", "logout")
+        check_dialog(dialog, "billing-cancel", "account-mail")
+        action(dialog, "dialog-back").click()
+        check_dialog(
+            dialog,
+            "logout",
+            "account-billing",
+            "layout-sort",
+            "layout-devices",
+            "account-mail",
+        )
+        action(dialog, "account-mail").click()
+        check_dialog(dialog, "claim-sample", "preferences")
         action(dialog, "preferences").press("Escape")
         expect(dialog).to_have_count(0)
         expect(action(page, "account")).to_be_visible()

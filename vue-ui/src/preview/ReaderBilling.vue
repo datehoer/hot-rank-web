@@ -22,6 +22,7 @@ const emit = defineEmits<{
   sample: []
   preview: []
   scrollTop: []
+  planChange: [plan?: Offer]
 }>()
 const { text } = useReaderText()
 const { date } = useIssueText()
@@ -140,6 +141,7 @@ function update(action: typeof operation.value) {
 }
 function choose(plan?: Offer) {
   choice.value = plan
+  emit('planChange', plan)
   changing.value = !plan
   if (props.session) emit('scrollTop')
   else window.scrollTo(0, 0)

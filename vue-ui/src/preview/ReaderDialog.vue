@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { ArrowLeftIcon, CloudIcon, CheckIcon } from '@heroicons/vue/24/outline'
+import { ArrowLeftIcon, ChevronRightIcon } from '@heroicons/vue/24/outline'
 import { useReaderText } from './readerText'
-import { accountReady, accountRequest, setSession, viewer } from './readerAccount'
+import { accountReady, accountRequest, recovery, setSession, viewer } from './readerAccount'
 import { useOffers, type Offer } from './checkout'
 import type { Issue, Resource } from './newsletter'
 import PressLibrary from './PressLibrary.vue'
 import ToolSheet from './ToolSheet.vue'
 import ReaderLogin from './ReaderLogin.vue'
-import ReaderSubscription from './ReaderSubscription.vue'
+import ReaderSubscription, { type MailDraft } from './ReaderSubscription.vue'
+import ReaderDevices from './ReaderDevices.vue'
+import ReaderOverview from './ReaderOverview.vue'
 import SubscriptionPlans from './SubscriptionPlans.vue'
 
 export type DialogPage = 'plans' | 'account' | 'preview' | 'archive'
 export interface DialogEntry {
   page: DialogPage
+  section?: 'devices' | 'billing' | 'mail'
   entry?: string
   before?: string
   resume?: number
@@ -35,18 +38,30 @@ const { text, en } = useReaderText()
 const { prices, unavailable, load } = useOffers()
 const login = ref<InstanceType<typeof ReaderLogin>>()
 const content = ref<HTMLElement>()
-const current = ref<DialogEntry>(props.start)
+const current = ref<DialogEntry>({
+  ...props.start,
+  section:
+    props.start.returning?.owner && props.start.returning.owner === viewer.value?.account_id
+      ? 'billing'
+      : props.start.section,
+})
 const history = ref<{ view: DialogEntry; top: number }[]>([])
 const loggingOut = ref(false)
 const failed = ref(false)
 const view = computed(() => current.value.page)
 const reading = computed(() => view.value === 'preview' || view.value === 'archive')
-const showLogin = computed(() => view.value === 'account' && accountReady.value && !viewer.value)
+const showLogin = computed(
+  () => view.value === 'account' && accountReady.value && !viewer.value && !recovery.value,
+)
 const active = computed(() => viewer.value?.membership?.tier === 'pro')
 const returned = computed(() =>
   current.value.returning?.owner === viewer.value?.account_id
     ? current.value.returning?.outcome
     : undefined,
+)
+const mailDraft = ref<MailDraft>()
+const detail = computed(
+  () => current.value.section ?? (current.value.plan || returned.value ? 'billing' : undefined),
 )
 const heading = computed(() => {
   if (view.value === 'preview') return text('全球早晚刊', 'Editions')
@@ -56,17 +71,16 @@ const heading = computed(() => {
     return login.value?.enteringCode
       ? text('输入验证码', 'Enter code')
       : text('登录 HotDay', 'Sign in')
-  return text('我的账户', 'My account')
+  if (detail.value === 'devices') return text('登录设备', 'Devices')
+  if (detail.value === 'billing') return text('我的订阅', 'Subscription')
+  if (detail.value === 'mail') return text('邮件设置', 'Email settings')
+  return text('我的账户', 'Account')
 })
-const status = computed(() => {
-  const member = viewer.value?.membership
-  if (member?.tier === 'pro') return ''
-  if (member?.pending) return returned.value === 'success' ? '' : text('待付款', 'Checkout pending')
-  if (member && ['past_due', 'unpaid', 'incomplete'].includes(member.status))
-    return text('付款未完成', 'Payment incomplete')
-  return current.value.plan ? '' : text('免费读者', 'Free reader')
-})
-const expanded = computed(() => reading.value || (view.value === 'account' && active.value))
+const showBack = computed(
+  () =>
+    (view.value === 'account' && viewer.value && detail.value) ||
+    history.value.some((step) => !active.value || step.view.page !== 'plans'),
+)
 watch(
   [view, active],
   ([page, pro]) => {
@@ -85,11 +99,13 @@ watch(
   { immediate: true },
 )
 watch(
-  () => viewer.value?.account_id,
+  () => viewer.value?.reader_key ?? recovery.value?.readerKey,
   (id, old) => {
     if (old && old !== id) {
+      mailDraft.value = undefined
       // No selections, requests or account screens survive a change of reader.
       history.value = []
+      if (view.value !== 'account') return
       current.value = { page: 'account' }
     }
   },
@@ -109,6 +125,7 @@ function push(next: DialogEntry, replace = false) {
   if (
     !replace &&
     prior?.page === next.page &&
+    prior.section === next.section &&
     next.entry === prior.entry &&
     next.before === prior.before &&
     next.plan === prior.plan
@@ -121,9 +138,16 @@ function push(next: DialogEntry, replace = false) {
 function back() {
   let last = history.value.pop()
   while (active.value && last?.view.page === 'plans') last = history.value.pop()
+  if (!last && view.value === 'account' && detail.value && viewer.value) {
+    current.value = { page: 'account' }
+    return reset()
+  }
   if (!last) return emit('close')
   current.value = { ...last.view, resume: last.top }
   reset(last.top)
+}
+function open(section: DialogEntry['section']) {
+  push({ page: 'account', section })
 }
 function navigate(path: string) {
   const [, name, entry, before] = path.split('/')
@@ -155,17 +179,18 @@ function ready() {
 
 <template>
   <ToolSheet
+    v-if="view !== 'account' || !recovery"
     class="reader-dialog"
     :title="heading"
     :wide="!showLogin"
-    :expanded="expanded"
+    :expanded="reading"
     :wrap-actions="reading"
     :lang="en ? 'en' : 'zh-CN'"
     @close="emit('close')"
   >
     <template #leading>
       <button
-        v-if="history.some((step) => !active || step.view.page !== 'plans')"
+        v-if="showBack"
         class="back"
         :aria-label="text('返回', 'Back')"
         data-action="dialog-back"
@@ -199,7 +224,21 @@ function ready() {
       >
         {{ text('试读本期', 'Preview') }}
       </button>
-      <button v-else-if="viewer" class="utility" data-action="preview" @click="navigate('/read')">
+      <button
+        v-else-if="viewer && !detail"
+        class="logout"
+        :disabled="loggingOut"
+        data-action="logout"
+        @click="logout"
+      >
+        {{ text('退出登录', 'Sign out') }}
+      </button>
+      <button
+        v-else-if="viewer && detail !== 'devices'"
+        class="utility read-now"
+        data-action="preview"
+        @click="navigate('/read')"
+      >
         {{ active ? text('阅读本期', 'Read') : text('试读本期', 'Preview') }}
       </button>
     </template>
@@ -222,7 +261,7 @@ function ready() {
           :prices="prices"
           :unavailable="unavailable"
           :hide-sample="viewer?.sample_claimed"
-          @choose="(plan) => push({ page: 'account', plan })"
+          @choose="(plan) => push({ page: 'account', section: 'billing', plan })"
           @retry="load"
         />
         <div class="access">
@@ -238,60 +277,63 @@ function ready() {
         <ReaderLogin ref="login" :plan="current.plan" @signed-in="reset()" />
       </div>
       <template v-else-if="viewer">
-        <div class="account-line">
-          <div>
-            <bdi>{{ viewer.email }}</bdi
-            ><span v-if="status">{{ status }}</span>
-          </div>
-          <button :disabled="loggingOut" data-action="logout" @click="logout">
-            {{ text('退出登录', 'Sign out') }}
-          </button>
-        </div>
         <p v-if="failed" role="alert">
           {{ text('未能退出，请重试。', 'Sign out failed. Try again.') }}
         </p>
-        <ReaderSubscription
-          :key="viewer.account_id"
+        <ReaderOverview
+          v-if="!detail"
           :session="viewer"
-          :plan="current.plan"
-          token=""
-          page="manage"
-          :selection="returned ?? ''"
-          :latest="latest"
-          @scroll-top="reset()"
-          @navigate="navigate"
-          @close="emit('close')"
-          @retry="emit('retry')"
+          :sync-state="syncState"
+          @settings="emit('settings', $event)"
+          @open="open"
+          @retry-sync="emit('retrySync')"
         />
-        <footer class="layout-tools">
-          <div class="layout-status" role="status">
-            <component :is="syncState === 'saved' ? CheckIcon : CloudIcon" aria-hidden="true" />
-            <template v-if="syncState === 'error'">
-              {{ text('热榜设置未同步', 'Feed settings not synced') }}
-              <button class="utility" data-action="layout-retry" @click="emit('retrySync')">
-                {{ text('重试', 'Retry') }}
-              </button>
-            </template>
-            <template v-else>{{
-              syncState === 'saved'
-                ? text('热榜设置已同步', 'Feed settings synced')
-                : text('正在同步热榜设置…', 'Syncing feed settings…')
-            }}</template>
-          </div>
-          <nav :aria-label="text('热榜设置', 'Feed settings')">
-            <button data-action="layout-following" @click="emit('settings', 'manage')">
-              {{ text('管理关注', 'Following') }}
-            </button>
-            <button data-action="layout-sort" @click="emit('settings', 'sort')">
-              {{ text('板块排序', 'Boards') }}
-            </button>
-            <button data-action="layout-display" @click="emit('settings', 'display')">
-              {{ text('显示设置', 'Display') }}
-            </button>
-          </nav>
-        </footer>
+        <ReaderDevices
+          v-else-if="detail === 'devices'"
+          :session="viewer"
+          :key="viewer.account_id"
+          @logout-all="emit('close')"
+        />
+        <template v-else>
+          <ReaderSubscription
+            :key="viewer.account_id + detail"
+            :section="detail"
+            :session="viewer"
+            :plan="current.plan"
+            :draft="mailDraft"
+            token=""
+            page="manage"
+            :selection="returned ?? ''"
+            :latest="latest"
+            @save-draft="mailDraft = $event"
+            @plan-change="current.plan = $event"
+            @scroll-top="reset()"
+            @navigate="navigate"
+            @close="emit('close')"
+            @retry="emit('retry')"
+          />
+          <button
+            v-if="detail === 'billing' && active"
+            class="next-link"
+            data-action="account-mail"
+            @click="open('mail')"
+          >
+            {{ text('早晚刊邮件设置', 'Edition email settings')
+            }}<ChevronRightIcon aria-hidden="true" />
+          </button>
+          <button
+            v-else-if="detail === 'mail' && !active"
+            class="next-link"
+            data-action="account-billing"
+            @click="open('billing')"
+          >
+            {{ text('查看订阅方案', 'View plans') }}<ChevronRightIcon aria-hidden="true" />
+          </button>
+        </template>
       </template>
-      <p v-else class="loading" role="status">{{ text('正在读取账户…', 'Checking account…') }}</p>
+      <p v-else-if="!recovery" class="loading" role="status">
+        {{ text('正在读取账户…', 'Checking account…') }}
+      </p>
     </section>
   </ToolSheet>
 </template>
@@ -314,7 +356,7 @@ function ready() {
 }
 .utility,
 .edition-actions,
-.account-line button,
+.logout,
 .access button {
   font-size: var(--text-meta);
   line-height: 22px;
@@ -325,7 +367,7 @@ function ready() {
 .utility,
 .subscribe,
 .edition-actions button:hover,
-.account-line button:hover {
+.logout:hover {
   color: var(--accent);
 }
 .utility:hover,
@@ -366,72 +408,44 @@ function ready() {
 .dialog-page :deep(.read .intro) {
   gap: 12px;
 }
-.account-line,
-.access,
-.account-line div {
+.access {
   display: flex;
   align-items: center;
-  gap: 4px 14px;
+  flex-wrap: wrap;
   overflow-wrap: anywhere;
-}
-.access {
   border-top: 1px solid var(--rule);
   padding-top: 12px;
   margin-top: 18px;
   gap: 8px;
   justify-content: center;
 }
-.account-line {
-  justify-content: space-between;
-  margin: 0 0 20px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--rule);
-}
-.account-line div {
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.account-line span,
-.account-line button,
+.logout,
 .loading {
   color: var(--muted);
   font-size: var(--text-meta);
 }
-.layout-tools,
-.layout-status,
-.layout-tools nav {
-  display: flex;
-  align-items: center;
-  gap: 0 18px;
-  flex-wrap: wrap;
-}
-.layout-tools {
-  justify-content: space-between;
-  margin-top: 22px;
+.next-link {
   border-top: 1px solid var(--rule);
-  padding-top: 10px;
-  font-size: var(--text-meta);
+  margin-top: 22px;
+  padding-top: 14px;
+  min-height: 46px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
 }
-.layout-tools button {
-  min-height: 40px;
-}
-.layout-tools button:hover {
+.next-link:hover {
   color: var(--accent);
 }
-.layout-status {
-  gap: 6px;
-  min-height: 32px;
-  color: var(--muted);
-}
-.layout-status svg {
+.next-link svg {
   width: 17px;
 }
-@media (max-width: 600px) {
-  .layout-tools nav {
-    width: 100%;
-    justify-content: space-between;
-    gap: 0 8px;
+@media (max-width: 390px) {
+  .read-now {
+    display: none;
   }
+}
+@media (max-width: 600px) {
   .dialog-page :deep(.read .feature) {
     gap: 14px;
     grid-template-columns: minmax(0, 1fr) 24%;
@@ -442,9 +456,6 @@ function ready() {
   .edition-actions {
     gap: 20px;
     justify-content: space-between;
-  }
-  .account-line {
-    font-size: var(--text-meta);
   }
   .back {
     width: 32px;

@@ -15,10 +15,23 @@ import {
 import { openCheckout, paidPlan, useOffers, type Offer } from './checkout'
 import SubscriptionForm from './SubscriptionForm.vue'
 import ReaderPreferences from './ReaderPreferences.vue'
-import { accountRequest, enroll, updateAccount, type Account, type Reader } from './readerAccount'
+import {
+  accountRequest,
+  enroll,
+  recovery,
+  updateAccount,
+  type Account,
+  type Reader,
+} from './readerAccount'
 import ReaderBilling from './ReaderBilling.vue'
 import TestCard from './TestCard.vue'
 
+export interface MailDraft {
+  owner: string
+  changes: Partial<Preferences>
+  submitted: boolean
+  status: Reader['status']
+}
 interface Inspection extends Preferences {
   sample_claimed?: boolean
   plan?: Offer
@@ -31,6 +44,8 @@ interface Inspection extends Preferences {
 const props = defineProps<{
   page: SubscriptionPage
   session?: Account
+  section?: 'mail' | 'billing'
+  draft?: MailDraft
   plan?: Offer
   token: string
   selection: string
@@ -38,10 +53,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   close: []
+  saveDraft: [draft?: MailDraft]
   navigate: [path: string]
   retry: []
   manage: []
   scrollTop: []
+  planChange: [plan?: Offer]
 }>()
 const { text, en } = useReaderText()
 const { date } = useIssueText()
@@ -119,6 +136,33 @@ const options = computed(() => [
 const current = ref<
   'view' | 'sample' | 'free_sample' | 'preferences' | 'pause' | 'resume' | 'unsubscribe'
 >('view')
+// A request may expire after the user clicked Save. Keep only the edited
+// fields, and never replay a sample, delivery switch or billing action.
+watch(
+  recovery,
+  (lost) => {
+    const account = props.session
+    if (
+      !account ||
+      props.section !== 'mail' ||
+      lost?.readerKey !== account.reader_key ||
+      !reader.value
+    )
+      return
+    const base = preferences(reader.value)
+    const changes: Partial<Preferences> = {}
+    if (prefs.value.slot !== base.slot) changes.slot = prefs.value.slot
+    if (prefs.value.format !== base.format) changes.format = prefs.value.format
+    if (prefs.value.weekdays !== base.weekdays) changes.weekdays = prefs.value.weekdays
+    emit('saveDraft', {
+      owner: account.reader_key,
+      changes,
+      status: reader.value.status,
+      submitted: busy.value && current.value === 'preferences',
+    })
+  },
+  { flush: 'sync' },
+)
 const feedbackError = computed(() =>
   error.value === 403
     ? text('会员状态已变化，请刷新后重试。', 'Your membership has changed. Refresh to try again.')
@@ -202,6 +246,20 @@ onMounted(() => {
   window.addEventListener('pageshow', restore)
   root.value?.focus({ preventScroll: true })
   if (!initial.value && !reader.value) inspect()
+  const draft = props.draft
+  if (draft && props.section === 'mail') {
+    emit('saveDraft')
+    if (
+      draft.owner !== props.session?.reader_key ||
+      !entitled.value ||
+      !reader.value ||
+      reader.value.suppressed
+    )
+      return
+    prefs.value = { ...prefs.value, ...draft.changes }
+    if (draft.submitted && reader.value.status === draft.status && draft.status !== 'unsubscribed')
+      change('preferences')
+  }
 })
 
 function confirm() {
@@ -415,8 +473,13 @@ function change(action: typeof current.value) {
       </button>
       <ReaderBilling :key="token" :token="token" billing-only />
     </section>
-    <div v-else-if="reader" class="management" :class="{ gate: !showSettings }" :aria-busy="busy">
-      <section class="record">
+    <div
+      v-else-if="reader"
+      class="management"
+      :class="{ gate: !showSettings && !session, single: !!session }"
+      :aria-busy="busy"
+    >
+      <section v-if="section !== 'mail'" class="record">
         <template v-if="!pilot">
           <p class="accent" ref="field" tabindex="-1" role="status">
             {{
@@ -478,6 +541,7 @@ function change(action: typeof current.value) {
             :session="session"
             @preview="emit('navigate', '/read')"
             @scroll-top="emit('scrollTop')"
+            @plan-change="emit('planChange', $event)"
             :claimed="reader.sample_claimed"
             :returning="selection"
             :sending="busy"
@@ -513,10 +577,7 @@ function change(action: typeof current.value) {
           </p>
         </template>
       </section>
-      <section
-        v-if="showSettings || !session || ['active', 'paused'].includes(reader.status)"
-        class="controls"
-      >
+      <section v-if="!session || section === 'mail'" class="controls">
         <template v-if="session">
           <div class="mail-line">
             <h2 class="title">{{ text('早晚刊邮件', 'Edition emails') }}</h2>
@@ -550,6 +611,31 @@ function change(action: typeof current.value) {
               reader.suppressed ? text('已停止投递', 'Disabled') : text('未开启', 'Off')
             }}</span>
           </div>
+          <p
+            class="caption delivery-note"
+            v-if="!showSettings && reader.status !== 'unsubscribed' && !reader.suppressed"
+          >
+            {{
+              reader.sample_claimed
+                ? text(
+                    '已领取样刊。每个邮箱限领一期。',
+                    'You’ve already claimed your one demo issue.',
+                  )
+                : text(
+                    '每个邮箱可免费领取一期样刊。开通 Pro 后可选择刊次和邮件形式。',
+                    'Get one free sample per address. Choose an edition and format with Pro.',
+                  )
+            }}
+          </p>
+          <p v-if="reader.suppressed" class="caption delivery-note">
+            {{
+              text(
+                '此邮箱已停止投递，仍可在线阅读。',
+                'Delivery is disabled. You can still read online.',
+              )
+            }}
+          </p>
+          <p v-if="current === 'view' && error !== null" role="alert">{{ feedbackError }}</p>
           <div v-if="removing" class="mail-confirm" @keydown.esc.stop="removing = false">
             <p>
               {{
@@ -1018,6 +1104,9 @@ function change(action: typeof current.value) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   gap: 26px 40px;
 }
+.membership .management.single {
+  display: block;
+}
 .membership .management.gate {
   display: block;
   max-width: 820px;
@@ -1085,7 +1174,7 @@ function change(action: typeof current.value) {
   .membership .management {
     grid-template-columns: minmax(0, 1fr);
   }
-  .membership .management:not(.gate) .controls {
+  .membership .management:not(.gate, .single) .controls {
     border-top: 1px solid var(--rule);
     padding-top: 20px;
   }

@@ -39,7 +39,16 @@ export interface Membership {
   pending: Plan | null
 }
 
-export interface Account {
+interface SessionTimes {
+  server_time: string
+  last_active_at: string
+  expires_at: string
+  absolute_expires_at: string
+}
+
+export interface Account extends SessionTimes {
+  reader_key: string
+  signed_in_at: string
   authenticated: true
   account_id: string
   email: string
@@ -62,17 +71,68 @@ export const pendingLogin = shallowRef<{
   failures: number
   sentAt: number
 }>()
+// In-memory only. A masked address is for display, never for matching a draft.
+export const recovery = shallowRef<{ readerKey: string; email: string }>()
+let recoveringSession: string | undefined
 let version = 0
 let channel: BroadcastChannel | undefined
 
-// Only an opaque tab/account match value travels in JS. The actual session
-// remains in an HttpOnly cookie and is sent only to the account endpoints.
-export async function accountRequest<T>(path: string, body?: object, owner?: string) {
+let expirationCheck: number | undefined
+let nextActivity = 0
+const minute = 60_000
+const activityInterval = 5 * minute
+
+function scheduleSession(times: SessionTimes) {
+  window.clearTimeout(expirationCheck)
+  // Work from server intervals even on devices with an inaccurate clock.
+  const now = Date.parse(times.server_time)
+  const remaining = Date.parse(times.expires_at) - now
+  const inactive = now - Date.parse(times.last_active_at)
+  if (!Number.isFinite(remaining) || !Number.isFinite(inactive)) return
+  nextActivity = Date.now() + Math.max(0, activityInterval - inactive)
+  expirationCheck = window.setTimeout(
+    () => void refreshSession(),
+    Math.min(2_000_000_000, Math.max(1000, remaining + 250)),
+  )
+}
+
+export function cancelRecovery() {
+  pendingLogin.value = undefined
+  recovery.value = undefined
+  recoveringSession = undefined
+}
+
+export function requestRecovery() {
+  const previous = viewer.value
+  if (!previous) return
+  version++
+  window.clearTimeout(expirationCheck)
+  recoveringSession = previous.account_id
+  recovery.value = { readerKey: previous.reader_key, email: previous.email }
+  viewer.value = undefined
+  accountReady.value = true
+}
+
+// A previous activity response must not overwrite a new sign-in or sign-out.
+// Serialize only the four operations that can set a cookie.
+let cookieWrite: Promise<unknown> = Promise.resolve()
+function withCookieLock<T>(send: () => Promise<T>) {
+  if (navigator.locks) return navigator.locks.request('hotday-reader-cookie', send)
+  const pending = cookieWrite.then(send, send)
+  cookieWrite = pending
+  return pending
+}
+
+export async function accountRequest<T>(path: string, body?: object, owner?: string): Promise<T> {
+  const send = () => pressRequest<T>('auth/' + path, body, owner)
   try {
-    return await pressRequest<T>('auth/' + path, body, owner)
+    return await (['verify', 'activity', 'logout', 'logout-all'].includes(path)
+      ? withCookieLock(send)
+      : send())
   } catch (error) {
     if (owner && statusCode(error) === 401 && viewer.value?.account_id === owner) {
-      setSession({ authenticated: false }, false)
+      if (path === 'logout' || path === 'logout-all') setSession({ authenticated: false })
+      else requestRecovery()
       void refreshSession()
     }
     throw error
@@ -80,30 +140,65 @@ export async function accountRequest<T>(path: string, body?: object, owner?: str
 }
 
 export function setSession(next: Session, notify = true) {
+  const previous = viewer.value?.account_id ?? recoveringSession
   version++
-  if (next.authenticated) pendingLogin.value = undefined
+  window.clearTimeout(expirationCheck)
+  // Set the new owner before clearing recovery, so only matching pending
+  // preferences can be resumed by the layout watcher.
   viewer.value = next.authenticated ? next : undefined
+  if (next.authenticated) scheduleSession(next)
+  if (next.authenticated || notify) cancelRecovery()
   accountReady.value = true
-  if (notify) channel?.postMessage('refresh')
+  if (notify) channel?.postMessage(next.authenticated ? 'refresh' : { loggedOut: previous })
 }
+
 export async function refreshSession() {
   const current = ++version
   const owner = viewer.value?.account_id
   try {
     const session = await accountRequest<Session>('session')
-    if (current === version) setSession(session, false)
-    else if (
+    if (current === version) {
+      if (session.authenticated) setSession(session, false)
+      else if (owner) requestRecovery()
+      else accountReady.value = true
+    } else if (
       owner &&
       viewer.value?.account_id === owner &&
       (!session.authenticated || session.account_id !== owner)
     ) {
-      // Saving preferences can finish while a different tab is signing out.
       void refreshSession()
     }
   } catch {
-    // A temporary network problem should not sign readers out.
-    if (current === version) accountReady.value = true
+    // Network failure alone is never evidence of logout.
+    if (current === version) {
+      accountReady.value = true
+      if (viewer.value) {
+        window.clearTimeout(expirationCheck)
+        expirationCheck = window.setTimeout(() => void refreshSession(), minute)
+      }
+    }
   }
+}
+
+let touching = false
+function activity(event: Event) {
+  const current = viewer.value
+  if (!current || !event.isTrusted || document.hidden || touching || Date.now() < nextActivity)
+    return
+  touching = true
+  nextActivity = Date.now() + activityInterval
+  void accountRequest<SessionTimes>('activity', {}, current.account_id)
+    .then((times) => {
+      if (viewer.value?.account_id !== current.account_id) return
+      updateAccount(current.account_id, times)
+      scheduleSession(times)
+    })
+    .catch(() => {
+      if (viewer.value?.account_id === current.account_id) nextActivity = Date.now() + minute
+    })
+    .finally(() => {
+      touching = false
+    })
 }
 
 export async function enroll(account: Account, plan: Offer, en: boolean) {
@@ -119,7 +214,10 @@ export async function enroll(account: Account, plan: Offer, en: boolean) {
 export function updateAccount(
   owner: string,
   fields: Partial<
-    Pick<Account, 'sample_claimed' | 'mail_status' | 'membership' | 'layout' | 'reader'>
+    Pick<
+      Account,
+      'sample_claimed' | 'mail_status' | 'membership' | 'layout' | 'reader' | keyof SessionTimes
+    >
   >,
 ) {
   if (viewer.value?.account_id === owner) {
@@ -129,6 +227,7 @@ export function updateAccount(
 }
 
 export function useReaderAccount() {
+  const inputs = ['pointerdown', 'keydown', 'wheel', 'touchstart']
   const sync = () => {
     if (!document.hidden) void refreshSession()
   }
@@ -140,14 +239,25 @@ export function useReaderAccount() {
     void refreshSession()
     try {
       channel = new BroadcastChannel('hotday-account')
-      channel.onmessage = () => void refreshSession()
+      channel.onmessage = ({ data }) => {
+        if (data?.loggedOut && data.loggedOut === (viewer.value?.account_id ?? recoveringSession)) {
+          cancelRecovery()
+          setSession({ authenticated: false }, false)
+        } else void refreshSession()
+      }
     } catch {
       /* Visibility and server checks still apply. */
     }
+    for (const input of inputs)
+      window.addEventListener(input, activity, { passive: true, capture: true })
+    window.addEventListener('online', sync)
     window.addEventListener('pageshow', restore)
     document.addEventListener('visibilitychange', sync)
   })
   onBeforeUnmount(() => {
+    window.clearTimeout(expirationCheck)
+    for (const input of inputs) window.removeEventListener(input, activity, true)
+    window.removeEventListener('online', sync)
     window.removeEventListener('pageshow', restore)
     document.removeEventListener('visibilitychange', sync)
     channel?.close()

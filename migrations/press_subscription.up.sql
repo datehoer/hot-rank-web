@@ -56,6 +56,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS resend_id_idx ON deliveries(resend_id) WHERE r
 CREATE UNIQUE INDEX IF NOT EXISTS broadcast_recipient ON deliveries(broadcast_id,subscriber_id) WHERE broadcast_id IS NOT NULL;
 ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS resend_contact text;
 CREATE UNIQUE INDEX IF NOT EXISTS resend_contact_idx ON subscribers(resend_contact) WHERE resend_contact IS NOT NULL;
+-- Stable across logins for matching a reader's saved drafts. Never a credential.
+ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS reader_key uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE UNIQUE INDEX IF NOT EXISTS subscriber_reader_key ON subscribers(reader_key);
 
 -- Notices do not count as issue deliveries. Track only the provider reference
 -- and subscriber ID, never an address or a plaintext management link.
@@ -99,6 +102,26 @@ CREATE TABLE IF NOT EXISTS reader_sessions (
  account_id text NOT NULL UNIQUE, expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reader_session_expiry ON reader_sessions(expires_at);
+ALTER TABLE reader_sessions
+ ADD COLUMN IF NOT EXISTS device_id uuid NOT NULL DEFAULT gen_random_uuid(),
+ ADD COLUMN IF NOT EXISTS browser text NOT NULL DEFAULT 'Unknown',
+ ADD COLUMN IF NOT EXISTS platform text NOT NULL DEFAULT 'Unknown',
+ ADD COLUMN IF NOT EXISTS signed_in_at timestamptz,
+ ADD COLUMN IF NOT EXISTS last_active_at timestamptz,
+ ADD COLUMN IF NOT EXISTS cookie_expires_at timestamptz;
+-- Old logins had a fixed 30-day lifetime. Keep their original expiry, even
+-- for already-expired sessions, and never restart the clock during migration.
+UPDATE reader_sessions
+ SET signed_in_at=expires_at-interval '30 days', last_active_at=expires_at-interval '30 days',
+     cookie_expires_at=expires_at
+ WHERE signed_in_at IS NULL;
+ALTER TABLE reader_sessions
+ ALTER COLUMN signed_in_at SET DEFAULT statement_timestamp(), ALTER COLUMN signed_in_at SET NOT NULL,
+ ALTER COLUMN last_active_at SET DEFAULT statement_timestamp(), ALTER COLUMN last_active_at SET NOT NULL,
+ ALTER COLUMN cookie_expires_at SET DEFAULT statement_timestamp()+interval '30 days',
+ ALTER COLUMN cookie_expires_at SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS reader_device_id ON reader_sessions(device_id);
+CREATE INDEX IF NOT EXISTS reader_devices ON reader_sessions(subscriber_id,last_active_at DESC);
 
 -- Reader display preferences survive session rotation and email unsubscribe.
 CREATE TABLE IF NOT EXISTS reader_layouts (

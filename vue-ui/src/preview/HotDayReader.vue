@@ -24,7 +24,8 @@ import PressLibrary from './PressLibrary.vue'
 import ReaderSubscription from './ReaderSubscription.vue'
 import ReaderDialog, { type DialogEntry } from './ReaderDialog.vue'
 import { useReaderLayout } from './readerLayout'
-import { useReaderAccount, accountReady, viewer } from './readerAccount'
+import ReaderRecovery from './ReaderRecovery.vue'
+import { useReaderAccount, accountReady, viewer, recovery, refreshSession } from './readerAccount'
 import { restoreCheckout } from './checkout'
 import { newsletterEnabled, pilot, useIssueText, useLatestIssue } from './newsletter'
 import BoardDetail from './BoardDetail.vue'
@@ -60,6 +61,11 @@ function display(entry: DialogEntry) {
   menuOpen.value = false
   panel.value = null
   sheet.value = entry
+}
+function openAccount() {
+  display({ page: 'account' })
+  // Refresh an existing snapshot in place, including remotely signed-out devices.
+  if (viewer.value) void refreshSession()
 }
 function dismissSheet() {
   sheet.value = undefined
@@ -118,7 +124,7 @@ const busy = ref(false)
 const failed = ref(false)
 const panel = ref<'manage' | 'calendar' | 'music' | 'rss' | 'sort' | 'display' | null>(null)
 watch(
-  () => viewer.value?.account_id,
+  () => viewer.value?.reader_key ?? recovery.value?.readerKey,
   (owner, previous) => {
     if (previous || owner) {
       if (panel.value && ['manage', 'sort', 'display'].includes(panel.value)) panel.value = null
@@ -126,6 +132,9 @@ watch(
     }
   },
 )
+watch(recovery, (next, old) => {
+  if (old && !next && !viewer.value && sheet.value?.page === 'account') dismissSheet()
+})
 function displaySettings(fromAccount = false) {
   displayFromAccount = fromAccount
   panel.value = 'display'
@@ -386,7 +395,7 @@ function manage() {
       :updated="updated"
       :busy="busy"
       :menu-open="menuOpen"
-      @account="display({ page: 'account' })"
+      @account="openAccount"
       @home="goHome"
       @category="chooseCategory"
       @press="openPress"
@@ -531,7 +540,11 @@ function manage() {
               data-action="open-subscription"
               class="open-subscription"
               aria-haspopup="dialog"
-              @click="navigate(viewer?.membership?.pending ? '/manage' : '/subscribe')"
+              @click="
+                viewer?.membership?.pending
+                  ? display({ page: 'account', section: 'billing' })
+                  : navigate('/subscribe')
+              "
             >
               {{
                 viewer?.membership?.pending
@@ -683,4 +696,5 @@ function manage() {
     </div>
   </ToolSheet>
   <AgentAssistant editorial v-if="browser" ref="assistant" />
+  <ReaderRecovery v-if="recovery" />
 </template>

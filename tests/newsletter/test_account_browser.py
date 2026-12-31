@@ -57,7 +57,9 @@ def test_login_preview_checkout_and_returning_member(store, inbox, width):
         sign_in(page, inbox)
         page.reload()
         expect(action(page, "account")).to_be_visible()
-        assert not rows(store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL")
+        assert not rows(
+            store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL"
+        )
         assert not rows(store, "SELECT id FROM deliveries")
         assert not stripe.checkouts
 
@@ -85,8 +87,11 @@ def test_login_preview_checkout_and_returning_member(store, inbox, width):
         stripe.complete(status="active")
         page.goto(stripe.form["success_url"])
         expect(page.locator("[data-billing]")).to_have_attribute("data-tier", "pro")
+        action(page, "account-mail").click()
         expect(action(page, "preferences")).to_be_visible()
-        assert not rows(store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL")
+        assert not rows(
+            store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL"
+        )
         action(page, "preferences").click()
         expect(action(page, "unsubscribe")).to_be_visible()
         assert rows(store, "SELECT id FROM subscribers WHERE status='active'")
@@ -97,9 +102,14 @@ def test_login_preview_checkout_and_returning_member(store, inbox, width):
         expect(action(page, "open-subscription")).to_have_count(0)
         action(page, "account").click()
         expect(action(page, "choose-month")).to_have_count(0)
+        expect(action(page, "account-billing")).to_contain_text("HotDay Pro")
+        action(page, "account-billing").click()
         expect(page.locator("[data-billing]")).to_have_attribute("data-tier", "pro")
+        action(page, "account-mail").click()
         expect(action(page, "preferences")).to_be_visible()
         assert len(inbox.files()) == 1
+        action(page, "dialog-back").click()
+        action(page, "dialog-back").click()
         action(page, "logout").click()
         expect(action(page, "login")).to_be_visible()
         page.reload()
@@ -113,7 +123,9 @@ def test_anonymous_choice_survives_email_login(store, inbox, plan):
         page.goto(base + "/")
         dialog = choose_from_preview(page, plan)
         sign_in(page, inbox)
-        button = action(dialog, "claim-free" if plan == "sample" else "billing-checkout")
+        button = action(
+            dialog, "claim-free" if plan == "sample" else "billing-checkout"
+        )
         button.wait_for()
         no_member_controls(page)
         assert not stripe.checkouts
@@ -132,7 +144,9 @@ def test_anonymous_choice_survives_email_login(store, inbox, plan):
             page.goto(stripe.form["cancel_url"])
             expect(action(page, "billing-checkout")).to_be_visible()
             expect(action(page, "billing-abandon")).to_be_visible()
-            assert not rows(store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL")
+            assert not rows(
+                store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL"
+            )
             assert len(inbox.files()) == 1
             assert not rows(store, "SELECT id FROM deliveries")
         no_member_controls(page)
@@ -155,7 +169,9 @@ def test_reopen_login_and_logout_in_another_tab(store, inbox):
         attempts = []
         page.on(
             "request",
-            lambda req: attempts.append(req.url) if req.url.endswith("/auth/verify") else None,
+            lambda req: (
+                attempts.append(req.url) if req.url.endswith("/auth/verify") else None
+            ),
         )
         field.fill("000000" if code != "000000" else "000001")
         expect(page.locator("#login-error")).to_be_visible()
@@ -167,6 +183,8 @@ def test_reopen_login_and_logout_in_another_tab(store, inbox):
         expect(page.locator(".code-entry .current")).to_have_count(1)
         assert len(attempts) == 1
         field.press_sequentially(code[5:])
+        expect(action(page, "account-billing")).to_be_visible()
+        action(page, "account-billing").click()
         expect(action(page, "choose-month")).to_be_visible()
         assert len(attempts) == 2
         other = page.context.new_page()

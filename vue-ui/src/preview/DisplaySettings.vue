@@ -4,7 +4,14 @@ import ToolSheet from './ToolSheet.vue'
 import { useReaderText } from './readerText'
 const { text } = useReaderText()
 const props = defineProps<{ columns: number; wrap: boolean; dark: boolean }>()
-const draft = ref({ ...props })
+const original = { ...props }
+const draft = ref({ ...original })
+function save() {
+  // Keep changes from another device to fields this dialog didn't edit.
+  const value = <K extends keyof typeof original>(key: K) =>
+    draft.value[key] === original[key] ? props[key] : draft.value[key]
+  emit('save', value('columns'), value('wrap'), value('dark'))
+}
 const emit = defineEmits<{
   close: []
   cancel: []
@@ -13,10 +20,7 @@ const emit = defineEmits<{
 </script>
 <template>
   <ToolSheet :title="text('显示设置', 'Display settings')" @close="emit('close')">
-    <form
-      class="display-form"
-      @submit.prevent="emit('save', draft.columns, draft.wrap, draft.dark)"
-    >
+    <form class="display-form" @submit.prevent="save">
       <fieldset>
         <legend>{{ text('榜单列数', 'Board columns') }}</legend>
         <p>{{ text('屏幕较窄时会自动减少列数。', 'Narrow screens show fewer columns.') }}</p>

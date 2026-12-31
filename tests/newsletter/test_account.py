@@ -2,7 +2,8 @@
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +23,13 @@ def post(client, path, expected=200, **data):
     result = client.post(API + path, json=data)
     assert result.status_code == expected, path
     return result.json()
+
+
+def same_snapshot(current, expected):
+    assert datetime.fromisoformat(current["server_time"]) >= datetime.fromisoformat(
+        expected["server_time"]
+    )
+    assert current == {**expected, "server_time": current["server_time"]}
 
 
 def digits(text):
@@ -82,7 +90,8 @@ def test_code_signin_does_not_subscribe_and_is_single_use(client, store, inbox):
     assert len(inbox.messages()) == 1
     assert post(client, "auth/verify", 400, **proof)["detail"] == "invalid_code"
     profile = client.get(API + "auth/session")
-    assert profile.json() == result and profile.headers["Cache-Control"] == "no-store"
+    same_snapshot(profile.json(), result)
+    assert profile.headers["Cache-Control"] == "no-store"
     assert COOKIE not in client.get(API + "issues/latest").request.headers.get(
         "cookie", ""
     )
@@ -173,6 +182,10 @@ def test_account_rotation_and_same_origin(online, store):
         r["account_id"] for r in rows(store, "SELECT account_id FROM reader_sessions")
     ] == [other["account_id"]]
     invalid = {
+        "auth/activity": {},
+        "auth/devices": {},
+        "auth/revoke": {"id": str(uuid4())},
+        "auth/logout-all": {},
         "auth/layout": {"changes": {"dark": True}},
         "auth/enroll": {"plan": "sample"},
         "auth/manage": {"action": "view"},
@@ -191,8 +204,193 @@ def test_account_rotation_and_same_origin(online, store):
             API + endpoint, json=body, headers={"Origin": "https://other.example.org"}
         )
         assert wrong.status_code == 403
-    assert api.get(API + "auth/session").json() == other
+    same_snapshot(api.get(API + "auth/session").json(), other)
     assert len(sent) == 2
+
+
+def test_renewal_uses_db_time_and_never_extends_past_90_days(online, store):
+    api, sent, _ = online
+    first = login(api, sent)
+    cookie = api.cookies.get(COOKIE)
+    start = datetime.fromisoformat(first["signed_in_at"])
+    assert first["signed_in_at"] == first["last_active_at"] == first["server_time"]
+    assert datetime.fromisoformat(first["expires_at"]) == start + timedelta(days=30)
+    assert datetime.fromisoformat(first["absolute_expires_at"]) == start + timedelta(
+        days=90
+    )
+    store.freeze(store.now() + timedelta(days=150))
+    profile = api.get(API + "auth/session")
+    same_snapshot(profile.json(), first)
+    assert "set-cookie" not in profile.headers
+    invalid = api.post(
+        API + "auth/activity", json={}, headers={HEADER: first["reader_key"]}
+    )
+    assert invalid.status_code == 401 and "set-cookie" not in invalid.headers
+
+    # Last activity is recent but the browser's cookie is older. Many short
+    # visits must not perpetually postpone renewing the original cookie.
+    with store.tx() as cur:
+        cur.execute(
+            """UPDATE reader_sessions
+               SET signed_in_at=signed_in_at-interval '2 hours',
+                   last_active_at=last_active_at-interval '2 minutes',
+                   expires_at=expires_at-interval '2 minutes',
+                   cookie_expires_at=cookie_expires_at-interval '2 hours'"""
+        )
+    before = api.get(API + "auth/session").json()
+    assert datetime.fromisoformat(before["last_active_at"]) == start - timedelta(
+        minutes=2
+    )
+    r = api.post(API + "auth/activity", json={})
+    assert r.status_code == 200 and api.cookies.get(COOKIE) == cookie
+    assert all(
+        value in r.headers["set-cookie"]
+        for value in [
+            "HttpOnly",
+            "Secure",
+            "Max-Age=2592000",
+            "SameSite=lax",
+            "Path=" + COOKIE_PATH,
+        ]
+    )
+    renewed = r.json()
+    assert set(renewed) == {
+        "expires_at",
+        "absolute_expires_at",
+        "last_active_at",
+        "server_time",
+    }
+    now = datetime.fromisoformat(renewed["server_time"])
+    assert datetime.fromisoformat(renewed["last_active_at"]) == now
+    assert datetime.fromisoformat(renewed["expires_at"]) == now + timedelta(days=30)
+    assert renewed["absolute_expires_at"] == before["absolute_expires_at"]
+    same_snapshot(api.get(API + "auth/session").json(), {**before, **renewed})
+    assert "set-cookie" not in api.post(API + "auth/activity", json={}).headers
+
+    # Only a few minutes of extension remain before the absolute cutoff.
+    # Refresh the cookie now despite the normal five-minute coalescing window.
+    with store.tx() as cur:
+        cur.execute(
+            """UPDATE reader_sessions SET signed_in_at=now()-interval '87 days',
+                   last_active_at=now()-interval '27 days 2 minutes',
+                   expires_at=now()+interval '3 days'-interval '2 minutes',
+                   cookie_expires_at=now()+interval '3 days'-interval '2 minutes'"""
+        )
+    r = api.post(API + "auth/activity", json={})
+    assert r.json()["expires_at"] == r.json()["absolute_expires_at"]
+    max_age = int(re.search(r"Max-Age=(\d+)", r.headers["set-cookie"])[1])
+    assert 0 < max_age <= 3 * 86400
+    assert "set-cookie" not in api.post(API + "auth/activity", json={}).headers
+    with store.tx() as cur:
+        cur.execute("UPDATE reader_sessions SET signed_in_at=now()-interval '90 days'")
+    assert api.get(API + "auth/session").json() == ANONYMOUS
+    for action in ["activity", "devices", "logout-all", "logout"]:
+        post(api, "auth/" + action, 401)
+    assert len(sent) == 1
+
+
+def test_device_list_revoke_and_logout_all_are_scoped_to_one_reader(
+    client, store, inbox
+):
+    def signin(api, ua, email=EMAIL):
+        api.headers.update({"Origin": store.base, "User-Agent": ua})
+        logged = post(api, "auth/verify", **begin(api, inbox, email))
+        api.headers[HEADER] = logged["account_id"]
+        return logged
+
+    first = signin(client, "Mozilla/5.0 (Windows NT 10.0) Chrome/121 Safari/1 Edg/1")
+    with (
+        TestClient(client.app) as phone,
+        TestClient(client.app) as tablet,
+        TestClient(client.app) as outsider,
+    ):
+        signin(phone, "Mozilla/5.0 (iPhone) AppleWebKit/1 Version/1 Mobile/1 Safari/1")
+        signin(tablet, "Mozilla/5.0 (Linux; Android 12) Chrome/99 Safari/1")
+        signin(outsider, "arbitrary-agent-string", "another@example.test")
+        devices = post(client, "auth/devices")["devices"]
+        assert [(d["current"], d["browser"], d["platform"]) for d in devices] == [
+            (True, "Edge", "Windows"),
+            (False, "Chrome", "Android"),
+            (False, "Safari", "iOS"),
+        ]
+        assert devices[0]["signed_in_at"] == first["signed_in_at"]
+        assert all(
+            set(d)
+            == {
+                "id",
+                "current",
+                "browser",
+                "platform",
+                "signed_in_at",
+                "last_active_at",
+                "expires_at",
+            }
+            and UUID(d["id"]).version == 4
+            for d in devices
+        )
+        sessions = rows(store, "SELECT * FROM reader_sessions")
+        assert all(
+            s["digest"] not in str(devices) and s["account_id"] not in str(devices)
+            for s in sessions
+        )
+        assert "arbitrary-agent-string" not in str(sessions)
+        assert client.cookies.get(COOKIE) not in str(devices)
+        assert first["reader_key"] not in str(devices)
+        other = post(outsider, "auth/devices")["devices"]
+        assert len(other) == 1
+        assert other[0]["platform"] == other[0]["browser"] == "Unknown"
+        assert post(client, "auth/revoke", id=other[0]["id"])["devices"] == devices
+        post(client, "auth/revoke", 409, id=devices[0]["id"])
+        post(client, "auth/revoke", 422, id=devices[1]["id"], subscriber_id=1)
+        post(client, "auth/revoke", 422, id=first["account_id"])
+        assert (
+            post(client, "auth/revoke", id=devices[1]["id"])["devices"] == devices[::2]
+        )
+        assert tablet.get(API + "auth/session").json() == ANONYMOUS
+        post(tablet, "auth/activity", 401)
+        assert post(phone, "auth/devices")["devices"][0]["id"] == devices[2]["id"]
+        assert post(client, "auth/logout-all") == ANONYMOUS
+        assert not client.cookies.get(COOKIE)
+        assert phone.get(API + "auth/session").json() == ANONYMOUS
+        post(phone, "auth/activity", 401)
+        assert post(outsider, "auth/devices")["devices"] == other
+        assert len(rows(store, "SELECT * FROM reader_sessions")) == 1
+
+
+def test_legacy_migration_preserves_expiry_and_does_not_revive_sessions(
+    client, store, inbox
+):
+    client.headers["Origin"] = store.base
+    first = post(client, "auth/verify", **begin(client, inbox))
+    client.headers[HEADER] = first["account_id"]
+    with TestClient(client.app, headers={"Origin": store.base}) as expired:
+        old = post(expired, "auth/verify", **begin(expired, inbox))
+        expired.headers[HEADER] = old["account_id"]
+        # Recreate the previous schema in the isolated test database.
+        with store.tx() as cur:
+            cur.execute(
+                """ALTER TABLE subscribers DROP COLUMN reader_key;
+                   ALTER TABLE reader_sessions DROP COLUMN device_id, DROP COLUMN browser,
+                   DROP COLUMN platform, DROP COLUMN signed_in_at, DROP COLUMN last_active_at,
+                   DROP COLUMN cookie_expires_at"""
+            )
+            cur.execute(
+                "UPDATE reader_sessions SET expires_at=now() WHERE account_id=%s",
+                (old["account_id"],),
+            )
+        store.migrate()
+        new = client.get(API + "auth/session").json()
+        assert new["expires_at"] == first["expires_at"]
+        assert new["signed_in_at"] == first["signed_in_at"] == new["last_active_at"]
+        devices = post(client, "auth/devices")["devices"]
+        assert len(devices) == 1 and devices[0]["current"]
+        assert devices[0]["browser"] == devices[0]["platform"] == "Unknown"
+        store.migrate()
+        same_snapshot(client.get(API + "auth/session").json(), new)
+        assert post(client, "auth/devices")["devices"] == devices
+        assert expired.get(API + "auth/session").json() == ANONYMOUS
+        post(expired, "auth/activity", 401)
+        post(expired, "auth/revoke", 401, id=devices[0]["id"])
 
 
 def test_layout_follows_reader_across_devices_and_account_switches(
@@ -214,7 +412,7 @@ def test_layout_follows_reader_across_devices_and_account_switches(
     }
     initial = post(client, "auth/layout", initialize=True, changes=layout)
     assert initial == {"layout": layout}
-    assert client.get(API + "auth/session").json() == {**first, "layout": layout}
+    same_snapshot(client.get(API + "auth/session").json(), {**first, "layout": layout})
     assert not rows(store, "SELECT * FROM deliveries")
     assert not rows(store, "SELECT * FROM stripe_test_memberships")
     assert len(inbox.messages()) == 1
@@ -223,6 +421,8 @@ def test_layout_follows_reader_across_devices_and_account_switches(
         same = post(second, "auth/verify", **begin(second, inbox))
         second.headers[HEADER] = same["account_id"]
         assert same["account_id"] != first["account_id"] and same["layout"] == layout
+        assert UUID(same["reader_key"]).version == 4
+        assert same["reader_key"] == first["reader_key"]
         assert (
             post(second, "auth/layout", initialize=True, changes={"dark": False})
             == initial
@@ -236,6 +436,7 @@ def test_layout_follows_reader_across_devices_and_account_switches(
         post(second, "auth/layout", 401, changes={"order": []})
     other = post(client, "auth/verify", **begin(client, inbox, "other@example.test"))
     assert other["layout"] is None
+    assert other["reader_key"] != first["reader_key"]
     client.headers[HEADER] = other["account_id"]
     assert post(client, "auth/layout", changes={"columns": 6}) == {
         "layout": {
@@ -278,7 +479,7 @@ def test_layout_validates_patches_and_merges_concurrent_edits(online, store):
         post(api, "auth/layout", 422, changes=change)
     post(api, "auth/layout", 422, changes={}, initialize="yes")
     post(api, "auth/layout", 422, changes={}, subscriber_id=1)
-    assert api.get(API + "auth/session").json() == account
+    same_snapshot(api.get(API + "auth/session").json(), account)
     updates = [{"order": ["x" * 120]}, {"following": [str(n) for n in range(256)]}]
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda patch: post(api, "auth/layout", changes=patch), updates))

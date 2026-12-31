@@ -1,6 +1,7 @@
 """Email sign-in is independent of permission to send issues or access Pro."""
 
 import hmac
+from datetime import timedelta
 from secrets import randbelow, token_urlsafe
 from typing import Annotated, Literal
 
@@ -14,7 +15,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 from psycopg2.extras import Json
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator
 
 from . import db, mail, public_mail, readers
 from .sandbox import Rejected
@@ -22,6 +23,9 @@ from .sandbox import Rejected
 COOKIE = "hotday_reader"
 COOKIE_PATH = "/api/press/auth"
 LIFETIME = 30 * 24 * 3600
+ABSOLUTE_LIMIT = timedelta(days=90)
+COOKIE_REFRESH = timedelta(minutes=5)
+RENEW_SOON = timedelta(days=7)
 
 
 class Verification(BaseModel):
@@ -34,6 +38,11 @@ class Enrollment(BaseModel):
     model_config = ConfigDict(extra="forbid")
     plan: Literal["sample", "month", "year"]
     lang: Literal["zh", "en"] = "zh"
+
+
+class Revoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID4
 
 
 Board = Annotated[
@@ -130,6 +139,15 @@ def _layout(cur, sid):
     return row["layout"] if row else None
 
 
+def _expiry(reader):
+    return {
+        "server_time": reader["server_time"],
+        "last_active_at": reader["last_active_at"],
+        "expires_at": reader["expires_at"],
+        "absolute_expires_at": reader["signed_in_at"] + ABSOLUTE_LIMIT,
+    }
+
+
 def _snapshot(cur, reader, billing_enabled):
     sid = reader["id"]
     summary = readers._summary(cur, sid)
@@ -148,6 +166,9 @@ def _snapshot(cur, reader, billing_enabled):
     return {
         "authenticated": True,
         "account_id": reader["account_id"],
+        "reader_key": str(reader["reader_key"]),
+        "signed_in_at": reader["signed_in_at"],
+        **_expiry(reader),
         "email": summary["email"],
         "mail_status": summary["status"],
         "suppressed": summary["suppressed"],
@@ -167,10 +188,13 @@ def _session(cur, request, *, read_only=False):
     # Lock the session until each change is committed. A stale tab must never
     # apply the previous reader's actions to a new account in this browser.
     cur.execute(
-        """SELECT s.*, a.account_id FROM reader_sessions a JOIN subscribers s ON s.id=a.subscriber_id
-           WHERE a.digest=%s AND a.expires_at>statement_timestamp()"""
+        """SELECT s.*, a.account_id, a.device_id, a.signed_in_at, a.last_active_at, a.expires_at,
+                  statement_timestamp() AS server_time
+           FROM reader_sessions a JOIN subscribers s ON s.id=a.subscriber_id
+           WHERE a.digest=%s AND a.expires_at>statement_timestamp()
+           AND a.signed_in_at+%s>statement_timestamp()"""
         + ("" if read_only else " FOR SHARE OF a"),
-        (_cookie_digest(request),),
+        (_cookie_digest(request), ABSOLUTE_LIMIT),
     )
     reader = cur.fetchone()
     if not read_only and (
@@ -178,6 +202,47 @@ def _session(cur, request, *, read_only=False):
     ):
         raise HTTPException(401, "session_changed")
     return reader
+
+
+def _device(user_agent: str) -> tuple[str, str]:
+    # Keep only broad display labels. Never persist IP, raw UA or versions.
+    ua = user_agent[:512].lower()
+    browser = "Unknown"
+    for label, markers in (
+        ("Edge", ("edg/", "edga/", "edgios/", "edge/")),
+        ("Opera", ("opr/", "opios/")),
+        ("Firefox", ("firefox/", "fxios/")),
+        ("Chrome", ("chrome/", "crios/")),
+        ("Safari", ("safari/",)),
+    ):
+        if any(marker in ua for marker in markers):
+            browser = label
+            break
+    for marker, name in (
+        ("iphone", "iOS"),
+        ("ipad", "iOS"),
+        ("ipod", "iOS"),
+        ("android", "Android"),
+        ("cros ", "ChromeOS"),
+        ("windows", "Windows"),
+        ("macintosh", "macOS"),
+        ("linux", "Linux"),
+    ):
+        if marker in ua:
+            return browser, name
+    return browser, "Unknown"
+
+
+def _set_cookie(response, store, cookie, max_age):
+    response.set_cookie(
+        COOKIE,
+        cookie,
+        max_age=max_age,
+        path=COOKIE_PATH,
+        secure=store.base.startswith("https://"),
+        httponly=True,
+        samesite="lax",
+    )
 
 
 def _verify(request, response, data):
@@ -209,21 +274,82 @@ def _verify(request, response, data):
         cookie = token_urlsafe(32)
         reader["account_id"] = token_urlsafe(18)
         cur.execute(
-            """INSERT INTO reader_sessions(digest,subscriber_id,account_id,expires_at)
-               VALUES (%s,%s,%s,statement_timestamp()+%s*interval '1 second')""",
-            (readers._digest(cookie), reader["id"], reader["account_id"], LIFETIME),
+            """INSERT INTO reader_sessions(digest,subscriber_id,account_id,expires_at,browser,platform)
+               VALUES (%s,%s,%s,statement_timestamp()+%s*interval '1 second',%s,%s)
+               RETURNING signed_in_at,last_active_at,expires_at,statement_timestamp() AS server_time""",
+            (
+                readers._digest(cookie),
+                reader["id"],
+                reader["account_id"],
+                LIFETIME,
+                *_device(request.headers.get("user-agent", "")),
+            ),
         )
+        reader.update(cur.fetchone())
         snapshot = _snapshot(cur, reader, request.app.state.billing_enabled)
-    response.set_cookie(
-        COOKIE,
-        cookie,
-        max_age=LIFETIME,
-        path=COOKIE_PATH,
-        secure=store.base.startswith("https://"),
-        httponly=True,
-        samesite="lax",
-    )
+    _set_cookie(response, store, cookie, LIFETIME)
     return snapshot
+
+
+def _activity(request, response):
+    store = request.app.state.store
+    with store.tx() as cur:
+        # Validate and renew the same row atomically. Concurrent requests cannot
+        # move the deadline backwards, rotate the account or revive a session.
+        cur.execute(
+            """UPDATE reader_sessions
+               SET browser=CASE WHEN browser='Unknown' THEN %s ELSE browser END,
+                   platform=CASE WHEN platform='Unknown' THEN %s ELSE platform END,
+                   last_active_at=GREATEST(last_active_at,statement_timestamp()),
+                   expires_at=LEAST(signed_in_at+%s,
+                                    GREATEST(last_active_at,statement_timestamp())+%s)
+               WHERE digest=%s AND account_id=%s AND expires_at>statement_timestamp()
+                 AND signed_in_at+%s>statement_timestamp()
+               RETURNING device_id,signed_in_at,last_active_at,expires_at,cookie_expires_at,
+                         statement_timestamp() AS server_time""",
+            (
+                *_device(request.headers.get("user-agent", "")),
+                ABSOLUTE_LIMIT,
+                timedelta(seconds=LIFETIME),
+                _cookie_digest(request),
+                request.headers.get("x-hotday-account"),
+                ABSOLUTE_LIMIT,
+            ),
+        )
+        session = cur.fetchone()
+        if not session:
+            raise HTTPException(401, "session_changed")
+        # Compare against the actual last cookie issued, not last activity.
+        # Frequent activity must not prevent the browser from getting a renewal.
+        now = session["server_time"]
+        issued = session["cookie_expires_at"]
+        expires = session["expires_at"]
+        if expires > issued and (
+            expires - issued >= COOKIE_REFRESH or issued - now <= RENEW_SOON
+        ):
+            cur.execute(
+                "UPDATE reader_sessions SET cookie_expires_at=expires_at WHERE device_id=%s",
+                (session["device_id"],),
+            )
+            _set_cookie(
+                response,
+                store,
+                request.cookies[COOKIE],
+                int((expires - now).total_seconds()),
+            )
+        return _expiry(session)
+
+
+def _devices(cur, reader):
+    cur.execute(
+        """SELECT device_id AS id, device_id=%s AS current, browser, platform,
+                  signed_in_at, last_active_at, expires_at
+           FROM reader_sessions WHERE subscriber_id=%s AND expires_at>statement_timestamp()
+             AND signed_in_at+%s>statement_timestamp()
+           ORDER BY current DESC, last_active_at DESC, device_id""",
+        (reader["device_id"], reader["id"], ABSOLUTE_LIMIT),
+    )
+    return {"devices": cur.fetchall()}
 
 
 def _enroll(request, data):
@@ -268,16 +394,30 @@ def router(store, stripe):
                 return {"authenticated": False}
             return _snapshot(cur, reader, request.app.state.billing_enabled)
 
-    @routes.post("/logout")
-    def logout(request: Request, response: Response):
+    @routes.post("/activity")
+    def activity(request: Request, response: Response):
+        return _activity(request, response)
+
+    @routes.post("/devices")
+    def devices(request: Request):
         with store.tx() as cur:
+            return _devices(cur, _session(cur, request))
+
+    @routes.post("/revoke")
+    def revoke(request: Request, data: Revoke):
+        with store.tx() as cur:
+            # Order cross-device deletes and sign-ins before locking sessions.
+            db.serial(cur)
+            reader = _session(cur, request)
+            if str(data.id) == str(reader["device_id"]):
+                raise HTTPException(409, "current_device")
             cur.execute(
-                """DELETE FROM reader_sessions WHERE digest=%s AND account_id=%s
-                   AND expires_at>statement_timestamp()""",
-                (_cookie_digest(request), request.headers.get("x-hotday-account")),
+                "DELETE FROM reader_sessions WHERE subscriber_id=%s AND device_id=%s",
+                (reader["id"], str(data.id)),
             )
-            if not cur.rowcount:
-                raise HTTPException(401, "session_changed")
+            return _devices(cur, reader)
+
+    def clear_cookie(response):
         response.delete_cookie(
             COOKIE,
             path=COOKIE_PATH,
@@ -286,6 +426,32 @@ def router(store, stripe):
             samesite="lax",
         )
         return {"authenticated": False}
+
+    @routes.post("/logout")
+    def logout(request: Request, response: Response):
+        with store.tx() as cur:
+            cur.execute(
+                """DELETE FROM reader_sessions WHERE digest=%s AND account_id=%s
+                   AND expires_at>statement_timestamp() AND signed_in_at+%s>statement_timestamp()""",
+                (
+                    _cookie_digest(request),
+                    request.headers.get("x-hotday-account"),
+                    ABSOLUTE_LIMIT,
+                ),
+            )
+            if not cur.rowcount:
+                raise HTTPException(401, "session_changed")
+        return clear_cookie(response)
+
+    @routes.post("/logout-all")
+    def logout_all(request: Request, response: Response):
+        with store.tx() as cur:
+            db.serial(cur)
+            reader = _session(cur, request)
+            cur.execute(
+                "DELETE FROM reader_sessions WHERE subscriber_id=%s", (reader["id"],)
+            )
+        return clear_cookie(response)
 
     @routes.post("/enroll")
     def enroll(request: Request, data: Enrollment):

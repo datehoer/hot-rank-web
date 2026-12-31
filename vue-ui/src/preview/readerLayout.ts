@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch, type Ref } from 'vue'
 import { pilot } from './newsletter'
-import { accountRequest, refreshSession, updateAccount, viewer } from './readerAccount'
+import { accountRequest, recovery, refreshSession, updateAccount, viewer } from './readerAccount'
 
 export interface Layout {
   order: string[]
@@ -13,11 +13,15 @@ export interface Layout {
   locale: 'zh' | 'en'
 }
 
-interface Sync {
+interface Draft {
+  readerKey: string
+  pending: Partial<Layout>
+}
+
+interface Sync extends Draft {
   owner: string
   initial?: Layout
-  pending: Partial<Layout>
-  saving: boolean
+  inFlight?: Partial<Layout>
   refresh: boolean
 }
 
@@ -69,6 +73,7 @@ export function useReaderLayout(locale: Ref<string>) {
   const current = shallowRef(guest)
   const syncState = shallowRef<'guest' | 'syncing' | 'saved' | 'error'>('guest')
   let session: Sync | undefined
+  let draft: Draft | undefined
   let channel: BroadcastChannel | undefined
 
   function apply(layout: Layout) {
@@ -78,11 +83,11 @@ export function useReaderLayout(locale: Ref<string>) {
 
   // Serialize writes per login, keeping newer edits separate from the request in flight.
   async function save(state: Sync) {
-    if (state !== session || state.saving) return
+    if (state !== session || state.inFlight) return
     const changes = state.initial ?? state.pending
     if (!Object.keys(changes).length) return
     if (!state.initial) state.pending = {}
-    state.saving = true
+    state.inFlight = changes
     syncState.value = 'syncing'
     try {
       const { layout } = await accountRequest<{ layout: Layout }>(
@@ -98,11 +103,11 @@ export function useReaderLayout(locale: Ref<string>) {
     } catch {
       if (state !== session) return
       if (!state.initial) state.pending = { ...changes, ...state.pending }
-      state.saving = false
+      state.inFlight = undefined
       syncState.value = 'error'
       return
     }
-    state.saving = false
+    state.inFlight = undefined
     if (Object.keys(state.pending).length) return void save(state)
     syncState.value = 'saved'
     if (state.refresh) {
@@ -116,24 +121,42 @@ export function useReaderLayout(locale: Ref<string>) {
   }
 
   watch(
-    [() => viewer.value?.account_id, () => viewer.value?.layout],
-    ([owner, layout]) => {
-      if (!owner) {
+    [
+      () => viewer.value?.account_id,
+      () => viewer.value?.layout,
+      () => (viewer.value ? undefined : recovery.value?.readerKey),
+    ],
+    ([owner, layout, recovering]) => {
+      const readerKey = viewer.value?.reader_key ?? owner ?? recovering
+      if (session && session.owner !== owner) {
+        // A 401 clears viewer before save() catches it. Keep just this reader's
+        // edits in memory, never the initial guest import or a full cloud copy.
+        if (readerKey && session.readerKey === readerKey) {
+          const sent = session.initial ? undefined : session.inFlight
+          draft = { readerKey, pending: { ...sent, ...session.pending } }
+        }
         session = undefined
+      }
+      if (draft && draft.readerKey !== readerKey) draft = undefined
+      if (recovering) {
+        draft ??= { readerKey: recovering, pending: {} }
+        syncState.value = 'error'
+      } else if (!owner || !readerKey) {
         apply(guest)
         syncState.value = 'guest'
-      } else if (session?.owner !== owner) {
+      } else if (!session) {
         session = {
           owner,
+          readerKey,
           initial: layout ? undefined : guest,
-          pending: {},
-          saving: false,
+          pending: draft?.pending ?? {},
           refresh: false,
         }
-        apply(layout ?? guest)
-        if (layout) syncState.value = 'saved'
+        draft = undefined
+        apply({ ...(layout ?? guest), ...session.pending })
+        if (layout && !Object.keys(session.pending).length) syncState.value = 'saved'
         else void save(session)
-      } else if (layout && !session.saving) {
+      } else if (layout && !session.inFlight) {
         session.initial = undefined
         apply({ ...layout, ...session.pending })
         if (!Object.keys(session.pending).length) syncState.value = 'saved'
@@ -156,6 +179,8 @@ export function useReaderLayout(locale: Ref<string>) {
       syncState.value = 'syncing'
       // Board order + hidden boards and the display form each save as one patch.
       queueMicrotask(() => void save(state))
+    } else if (draft) {
+      draft.pending[key] = value
     } else {
       guest = current.value
       try {
@@ -179,7 +204,7 @@ export function useReaderLayout(locale: Ref<string>) {
   function storageChanged(event: StorageEvent) {
     if (event.key !== null && !event.key.startsWith(prefix)) return
     guest = readGuest()
-    if (!session) apply(guest)
+    if (!session && !draft) apply(guest)
   }
   onMounted(() => {
     window.addEventListener('storage', storageChanged)
@@ -189,7 +214,7 @@ export function useReaderLayout(locale: Ref<string>) {
       channel = new BroadcastChannel('hotday-layout')
       channel.onmessage = ({ data }) => {
         if (!session || data !== session.owner) return
-        if (session.saving) session.refresh = true
+        if (session.inFlight) session.refresh = true
         else void refreshSession()
       }
     } catch {
@@ -198,6 +223,7 @@ export function useReaderLayout(locale: Ref<string>) {
   })
   onBeforeUnmount(() => {
     session = undefined
+    draft = undefined
     window.removeEventListener('online', retrySync)
     window.removeEventListener('storage', storageChanged)
     channel?.close()

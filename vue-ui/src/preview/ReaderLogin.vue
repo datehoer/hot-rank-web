@@ -5,7 +5,7 @@ import { useReaderTask, type MailChallenge } from './newsletter'
 import { accountRequest, pendingLogin, setSession, type Account } from './readerAccount'
 import { useReaderText } from './readerText'
 
-const props = defineProps<{ plan?: Offer }>()
+const props = defineProps<{ plan?: Offer; recover?: string }>()
 const emit = defineEmits<{ signedIn: [] }>()
 const { en, text } = useReaderText()
 const { run, busy, error, message, limit } = useReaderTask()
@@ -240,6 +240,16 @@ async function verify() {
           : text('验证码已发送至 ', 'Code sent to ')
       }}<bdi>{{ ticket.address }}</bdi
       >{{ text('，10 分钟内有效。', '. It expires in 10 minutes.') }}
+    </p>
+    <p v-else-if="recover" class="caption" role="status">
+      {{ text('登录已失效。用原邮箱 ', 'Your session ended. Sign back in with ')
+      }}<bdi>{{ recover }}</bdi
+      >{{
+        text(
+          ' 重新登录后，可继续编辑或补存设置。请保留当前页面。',
+          ' to resume editing and retry pending saves. Keep this page open.',
+        )
+      }}
     </p>
     <p v-else class="caption">{{ intro }}</p>
     <template v-if="enteringCode">
