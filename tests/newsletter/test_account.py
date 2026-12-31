@@ -501,6 +501,53 @@ def test_layout_validates_patches_and_merges_concurrent_edits(online, store):
     assert not rows(store, "SELECT id FROM subscribers WHERE confirmed_at IS NOT NULL")
 
 
+def test_signed_in_checkout_prefills_verified_email_even_after_timeout(online, store):
+    api, sent, stripe = online
+    address = "reader+hotday@example.org"
+    login(api, sent, email=address)
+    path = "auth/billing/checkout"
+    for key in ("email", "customer_email"):
+        post(api, path, 422, plan="month", **{key: "other@example.org"})
+    assert not stripe.checkouts
+    stripe.timeout = True
+    post(api, path, 503, plan="month", locale="zh")
+    original = stripe.calls[-1]
+    store.migrate()
+    checkout = post(api, path, plan="month", locale="zh")
+    assert stripe.calls[-1] == original
+    assert post(api, path, plan="month", locale="zh") == checkout
+    assert len(stripe.checkouts) == 1
+    assert stripe.form["customer_email"] == address
+    assert address not in str({k: v for k, v in stripe.form.items() if k != "customer_email"})
+    assert address not in str(checkout)
+    assert address not in str(rows(store, "SELECT * FROM stripe_test_memberships"))
+    post(api, path, plan="month", locale="en")
+    assert stripe.form["customer_email"] == address and stripe.form["locale"] == "en"
+    assert len(stripe.checkouts) == 2 and len(sent) == 1
+
+
+def test_checkout_email_isolated_from_old_management_links(online, store):
+    api, sent, stripe = online
+    address = "alias+hotday@example.org"
+    post(api, "subscribe", 202, email=address)
+    confirm = sent[-1]["text"].split("/#live/confirm/")[1].split()[0]
+    manage = post(api, "confirm", token=confirm)["manage"]
+    post(api, "billing/checkout", token=manage, plan="year")
+    earlier = stripe.session
+    assert "customer_email" not in stripe.form
+    store.freeze(store.now() + timedelta(minutes=1))
+    login(api, sent, email=address)
+    post(api, "auth/billing/checkout", plan="year")
+    assert earlier["status"] == "expired" and stripe.form["customer_email"] == address
+    signed_in = stripe.session
+    post(api, "auth/logout")
+    post(api, "billing/checkout", token=manage, plan="year")
+    assert signed_in["status"] == "expired" and "customer_email" not in stripe.form
+    assert len(stripe.checkouts) == 3
+    stripe.complete(status="active")
+    assert post(api, "billing/status", token=manage)["tier"] == "pro"
+
+
 @pytest.mark.parametrize("mail_status", ["pending", "unsubscribed"])
 def test_checkout_never_enrolls_reader(online, store, mail_status):
     api, sent, stripe = online

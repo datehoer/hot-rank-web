@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS stripe_test_memberships (
 -- NULL marks a checkout created before the site set the language and hid Link.
 ALTER TABLE stripe_test_memberships ADD COLUMN IF NOT EXISTS checkout_locale text
  CHECK (checkout_locale IN ('zh','en'));
+-- Existing sessions did not prefill email. Never copy the address into billing state.
+ALTER TABLE stripe_test_memberships ADD COLUMN IF NOT EXISTS checkout_prefill boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS stripe_test_events (
  event_id text PRIMARY KEY, received_at timestamptz NOT NULL DEFAULT now()
 );

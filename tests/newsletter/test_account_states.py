@@ -7,7 +7,7 @@ from .test_account_browser import sign_in
 from .test_account_layout import check_dialog
 from .test_billing_browser import checkout_site
 from .test_browser import action
-from .test_readers import rows
+from .test_readers import EMAIL, rows
 
 
 def geometry(dialog):
@@ -48,6 +48,7 @@ def test_paid_membership_until_renewal_resumes(store, inbox, width, plan, label,
         action(dialog, "billing-checkout").click()
         page.wait_for_url("https://checkout.stripe.com/**")
         assert stripe.form["locale"] == ("en" if en else "zh")
+        assert stripe.form["customer_email"] == EMAIL
         assert stripe.form["wallet_options[link][display]"] == "never"
         stripe.complete(status="active")
         page.goto(stripe.form["success_url"])

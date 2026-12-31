@@ -49,7 +49,7 @@ LoadCredential=stripe-webhook:/etc/hotday-preview/stripe-webhook.key
 
 ## 重复购买和取消
 
-只有已验证邮箱的读者能发起测试结账。账户和方案页显示本人的完整邮箱，保留 `+hotday` 等别名。登录过期提示和旧邮件管理链接仍使用遮罩。创建结账时不把登录邮箱传给 Stripe。
+只有已验证邮箱的读者能发起测试结账。登录后点击付款，服务端会将当前账户的已验证邮箱填入 [Stripe Checkout 的 customer_email](https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-customer_email)，保留 `+hotday` 等别名。邮箱不会出现在回跳地址和订单元数据中。登录过期提示和旧邮件管理链接仍使用遮罩，旧链接无法打开带有完整邮箱的结账页。会员归属由服务端的订单标识确定。
 
 结账页跟随点击付款时的网站语言，支持简体中文和英文。每次创建会话时[隐藏 Stripe Link](https://docs.stripe.com/payments/link/checkout-link#disable-link)，不显示额外保存付款信息的勾选框。订阅续费开关独立管理。同一方案和语言下继续付款复用未完成的会话。切换语言或首次继续旧版订单时，先核实状态，作废仍未付款的旧会话，再按当前语言创建新会话。新会话仍计入小时限额。
 

@@ -139,9 +139,9 @@ def _sync(cur, stripe, row):
     return None
 
 
-def _create(cur, stripe, row, base):
+def _create(cur, stripe, row, base, email):
     ref = row["reference"]
-    # No management link, reader address or local database ID goes to Stripe.
+    # Only the opaque reference binds a payment to a membership.
     data = {
         "mode": "subscription",
         "locale": row["checkout_locale"],
@@ -155,6 +155,8 @@ def _create(cur, stripe, row, base):
         "success_url": base + "/api/press/billing/return",
         "cancel_url": base + "/api/press/billing/return?cancel=1",
     }
+    if email:
+        data["customer_email"] = email
     return _session(cur, stripe, row, stripe.request(SESSIONS, data, idem="hotday-" + ref))
 
 
@@ -175,7 +177,7 @@ def _consume(cur, key, limit, window, detail="billing_limit"):
     cur.execute("INSERT INTO rate_limits(key,created_at) VALUES (%s,statement_timestamp())", (key,))
 
 
-def _reserve(store, data, action, lookup):
+def _reserve(store, data, action, lookup, *, prefill):
     # Commit quotas and the idempotency key before Stripe I/O. A provider
     # failure or stale UI conflict must not roll back the request counter.
     with store.tx() as cur:
@@ -192,35 +194,39 @@ def _reserve(store, data, action, lookup):
         # Older clients don't send the active UI language.
         locale = data.locale or reader["lang"]
         cur.execute(
-            """INSERT INTO stripe_test_memberships (subscriber_id,reference,plan,checkout_locale)
-               VALUES (%s,%s,%s,%s) ON CONFLICT (subscriber_id) DO UPDATE SET
+            """INSERT INTO stripe_test_memberships
+               (subscriber_id,reference,plan,checkout_locale,checkout_prefill)
+               VALUES (%s,%s,%s,%s,%s) ON CONFLICT (subscriber_id) DO UPDATE SET
                reference=excluded.reference, plan=excluded.plan, created_at=now(),
-               checkout_locale=excluded.checkout_locale,
+               checkout_locale=excluded.checkout_locale, checkout_prefill=excluded.checkout_prefill,
                checkout_id=NULL, subscription_id=NULL, period_end=NULL,
                status='free', cancel_at_period_end=false
                WHERE stripe_test_memberships.plan IS NULL
                   OR stripe_test_memberships.status IN ('canceled','incomplete_expired')""",
-            (sid, str(uuid4()), data.plan, locale),
+            (sid, str(uuid4()), data.plan, locale, prefill),
         )
         if cur.rowcount:
             _consume(cur, f"checkout:{sid}", 5, timedelta(hours=1), "checkout_limit")
         return locale
 
 
-def _checkout(store, stripe, lookup, plan, locale):
-    # Stripe fixes the locale at creation. Keep the parameters of each
-    # idempotency key stable, even if a timeout coincides with a language change.
+def _checkout(store, stripe, lookup, plan, locale, *, prefill):
+    # Never hand a prefilled checkout URL to an email-link visitor. The locale
+    # and prefill policy are fixed for the lifetime of each idempotency key.
     for attempt in range(2):
         with store.tx() as cur:
-            sid = lookup(cur)["id"]
+            reader = lookup(cur)
+            sid = reader["id"]
+            email = reader["email"] if prefill else None
             row = _get(cur, sid)
             if not row:
                 break
             url = _sync(cur, stripe, row)
             if row["subscription_id"] or row["plan"] != plan:
                 break
-            if row["checkout_locale"] == locale:
-                url = url or _create(cur, stripe, row, store.base)
+            same_prefill = row["checkout_prefill"] == prefill
+            if row["checkout_locale"] == locale and same_prefill:
+                url = url or _create(cur, stripe, row, store.base, email)
                 if url:
                     return {"url": url}
                 break
@@ -229,8 +235,8 @@ def _checkout(store, stripe, lookup, plan, locale):
             # Replace only an unpaid checkout. A pre-upgrade reservation with
             # no session ID never returned a URL to the reader.
             _consume(cur, f"checkout:{sid}", 5, timedelta(hours=1), "checkout_limit")
-            if not url and row["checkout_locale"]:
-                url = _create(cur, stripe, row, store.base)
+            if not url and row["checkout_locale"] and same_prefill:
+                url = _create(cur, stripe, row, store.base, email)
                 if not url:
                     break
             if url:
@@ -239,9 +245,9 @@ def _checkout(store, stripe, lookup, plan, locale):
                 if row["plan"]:
                     break
             cur.execute(
-                """UPDATE stripe_test_memberships SET reference=%s, checkout_locale=%s,
+                """UPDATE stripe_test_memberships SET reference=%s, checkout_locale=%s, checkout_prefill=%s,
                    plan=%s, checkout_id=NULL, created_at=now() WHERE subscriber_id=%s""",
-                (str(uuid4()), locale, plan, sid),
+                (str(uuid4()), locale, prefill, plan, sid),
             )
             # Commit the replacement reference before calling Stripe again.
     raise HTTPException(409, "membership_changed")
@@ -253,9 +259,10 @@ def _action(store, stripe, data, action, *, account=None):
             return account(cur)
         return _lookup(cur, data.token, "manage", store.now(), billing=action != "checkout")
 
-    locale = _reserve(store, data, action, lookup)
+    prefill = account is not None
+    locale = _reserve(store, data, action, lookup, prefill=prefill)
     if action == "checkout":
-        return _checkout(store, stripe, lookup, data.plan, locale)
+        return _checkout(store, stripe, lookup, data.plan, locale, prefill=prefill)
     with store.tx() as cur:
         reader = lookup(cur)
         row = _get(cur, reader["id"])
