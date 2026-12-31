@@ -3,13 +3,21 @@ import { onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import { useReaderText } from './readerText'
 const { text } = useReaderText()
 defineOptions({ inheritAttrs: false })
-defineProps<{ title: string; description?: string; wide?: boolean }>()
+defineProps<{
+  title: string
+  description?: string
+  wide?: boolean
+  expanded?: boolean
+  wrapActions?: boolean
+}>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const label = useId()
+const backdropDown = ref(false)
 onMounted(() => dialog.value?.showModal())
 onBeforeUnmount(() => dialog.value?.close())
 function backdrop(event: MouseEvent) {
+  if (!backdropDown.value) return
   const b = dialog.value?.getBoundingClientRect()
   if (
     b &&
@@ -28,15 +36,24 @@ function backdrop(event: MouseEvent) {
       v-bind="$attrs"
       class="tool-sheet"
       autofocus
-      :class="{ wide }"
+      :class="{ wide, expanded }"
       :aria-labelledby="label"
       :aria-describedby="description ? label + '-description' : undefined"
       @cancel.prevent="emit('close')"
+      @pointerdown="backdropDown = $event.target === $event.currentTarget"
       @click.self="backdrop"
     >
-      <header>
+      <header class="sheet-heading" :class="{ wrap: wrapActions }">
+        <slot name="leading" />
         <h2 :id="label">{{ title }}</h2>
-        <button type="button" :aria-label="text('关闭', 'Close')" @click="emit('close')">
+        <div v-if="$slots.actions" class="sheet-actions"><slot name="actions" /></div>
+        <button
+          class="sheet-close"
+          data-action="dialog-close"
+          type="button"
+          :aria-label="text('关闭', 'Close')"
+          @click="emit('close')"
+        >
           <img width="22" height="22" src="./tools/player-XMark.svg" alt="" />
         </button>
       </header>
@@ -47,7 +64,6 @@ function backdrop(event: MouseEvent) {
 </template>
 <style scoped>
 .tool-sheet {
-  --wash: #f0eee8;
   --highlight: #f7eae4;
   width: min(504px, 100% - 24px);
   max-width: none;
@@ -70,6 +86,9 @@ function backdrop(event: MouseEvent) {
 .wide {
   width: min(590px, 100% - 24px);
 }
+.expanded {
+  width: min(840px, 100% - 24px);
+}
 /* Keep the following search field still as results are filtered. */
 :slotted(.choices),
 :slotted(.notice) {
@@ -86,33 +105,50 @@ function backdrop(event: MouseEvent) {
   background: rgb(25 24 21 / 28%);
 }
 .dark .tool-sheet {
-  --wash: #383631;
   --highlight: #4c3029;
   background: #252420;
 }
-.dark .tool-sheet header img {
+.dark .tool-sheet .sheet-close img {
   filter: invert(1);
 }
-header {
+.sheet-heading {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 14px;
   min-height: 40px;
   margin-bottom: 20px;
 }
-header button {
+.sheet-actions {
+  display: contents;
+}
+@media (max-width: 420px) {
+  .sheet-heading.wrap {
+    flex-wrap: wrap;
+    row-gap: 0;
+    margin-bottom: 12px;
+  }
+  .wrap .sheet-actions {
+    display: block;
+    order: 1;
+    width: 100%;
+    border-bottom: 1px solid var(--rule);
+  }
+}
+.sheet-close {
   display: grid;
   place-items: center;
+  flex: none;
   width: 44px;
   height: 44px;
   margin: -2px -11px -2px 0;
   border-radius: 50%;
 }
-header button:hover {
+.sheet-close:hover {
   background: var(--wash);
 }
 h2 {
+  margin-right: auto;
   font: 700 var(--text-title) / 40px var(--serif);
 }
 header + p {
@@ -128,10 +164,11 @@ header + p {
     max-height: calc(100dvh - 28px - env(safe-area-inset-bottom));
     border-radius: 14px;
   }
-  header {
+  .sheet-heading {
     min-height: 38px;
+    gap: 10px;
   }
-  header button {
+  .sheet-close {
     margin-block: -3px;
   }
   h2 {

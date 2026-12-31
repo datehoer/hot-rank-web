@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { XMarkIcon, ArrowLeftIcon } from '@heroicons/vue/24/outline'
+import { computed, nextTick, ref, watch } from 'vue'
+import { ArrowLeftIcon } from '@heroicons/vue/24/outline'
 import { useReaderText } from './readerText'
 import { accountReady, accountRequest, setSession, viewer } from './readerAccount'
 import { useOffers, type Offer } from './checkout'
 import type { Issue, Resource } from './newsletter'
 import PressLibrary from './PressLibrary.vue'
+import ToolSheet from './ToolSheet.vue'
 import ReaderLogin from './ReaderLogin.vue'
 import ReaderSubscription from './ReaderSubscription.vue'
 import SubscriptionPlans from './SubscriptionPlans.vue'
@@ -23,7 +24,7 @@ const props = defineProps<{ start: DialogEntry; latest: Resource<Issue> }>()
 const emit = defineEmits<{ close: []; retry: [] }>()
 const { text, en } = useReaderText()
 const { prices, unavailable, load } = useOffers()
-const box = ref<HTMLDialogElement>()
+const login = ref<InstanceType<typeof ReaderLogin>>()
 const content = ref<HTMLElement>()
 const current = ref<DialogEntry>(props.start)
 const history = ref<{ view: DialogEntry; top: number }[]>([])
@@ -39,32 +40,28 @@ const returned = computed(() =>
     : undefined,
 )
 const heading = computed(() => {
-  if (view.value === 'preview') return text('全球早晚刊', 'Daily editions')
+  if (view.value === 'preview') return text('全球早晚刊', 'Editions')
   if (view.value === 'archive') return text('历史刊物', 'Archive')
-  if (view.value === 'plans') return text('订阅方案', 'Subscription plans')
-  if (!viewer.value) return 'HotDay'
-  return active.value ? text('会员中心', 'Member account') : text('我的账户', 'My account')
+  if (view.value === 'plans') return text('订阅早晚刊', 'Subscribe')
+  if (!viewer.value)
+    return login.value?.enteringCode
+      ? text('输入验证码', 'Enter code')
+      : text('登录 HotDay', 'Sign in')
+  return active.value ? text('会员中心', 'Membership') : text('我的账户', 'Account')
 })
 const status = computed(() => {
   const member = viewer.value?.membership
-  if (member?.tier === 'pro') return 'HotDay Pro'
+  if (member?.tier === 'pro') return ''
   if (member?.pending) return text('待付款', 'Checkout pending')
   if (member && ['past_due', 'unpaid', 'incomplete'].includes(member.status))
     return text('付款未完成', 'Payment incomplete')
   return text('免费读者', 'Free reader')
 })
-let previous: HTMLElement | null
-const outside = ref(false)
-onMounted(() => {
-  previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  box.value?.showModal()
-  if (!showLogin.value) content.value?.focus({ preventScroll: true })
-  else box.value?.querySelector<HTMLInputElement>('#login-email')?.focus()
-})
-onBeforeUnmount(() => {
-  box.value?.close()
-  if (previous?.isConnected) previous.focus({ preventScroll: true })
-})
+const expanded = computed(
+  () =>
+    reading.value ||
+    (view.value === 'account' && active.value && viewer.value?.mail_status !== 'unsubscribed'),
+)
 watch(
   [view, active],
   ([page, pro]) => {
@@ -149,245 +146,166 @@ function ready() {
 </script>
 
 <template>
-  <dialog
-    ref="box"
+  <ToolSheet
     class="reader-dialog"
-    :class="{ compact: showLogin, reading }"
+    :title="heading"
+    :wide="!showLogin"
+    :expanded="expanded"
+    :wrap-actions="reading"
     :lang="en ? 'en' : 'zh-CN'"
-    aria-labelledby="reader-dialog-title"
-    @cancel.prevent="emit('close')"
-    @pointerdown="outside = $event.target === $event.currentTarget"
-    @click.self="outside && emit('close')"
+    @close="emit('close')"
   >
-    <div class="reader-window">
-      <div class="toolbar">
-        <button
-          v-if="history.some((step) => !active || step.view.page !== 'plans')"
-          class="icon"
-          :aria-label="text('返回', 'Back')"
-          data-action="dialog-back"
-          @click="back"
-        >
-          <ArrowLeftIcon />
-        </button>
-        <h2 id="reader-dialog-title">{{ heading }}</h2>
-        <button
-          v-if="view === 'preview'"
-          class="utility"
-          data-action="archive"
-          @click="navigate('/archive')"
-        >
+    <template #leading>
+      <button
+        v-if="history.some((step) => !active || step.view.page !== 'plans')"
+        class="back"
+        :aria-label="text('返回', 'Back')"
+        data-action="dialog-back"
+        @click="back"
+      >
+        <ArrowLeftIcon />
+      </button>
+    </template>
+    <template #actions>
+      <div v-if="reading" class="edition-actions">
+        <button v-if="view === 'preview'" data-action="archive" @click="navigate('/archive')">
           {{ text('往期', 'Archive') }}
         </button>
-        <button v-if="view === 'archive'" class="utility" @click="navigate('/read')">
+        <button v-else @click="navigate('/read')">
           {{ text('最新一期', 'Latest') }}
         </button>
-        <button
-          v-if="reading"
-          class="subscribe"
-          data-action="subscribe"
-          @click="navigate('/subscribe')"
-        >
+        <button class="subscribe" data-action="subscribe" @click="navigate('/subscribe')">
           {{ active ? text('会员中心', 'Account') : text('订阅', 'Subscribe') }}
         </button>
-        <button
-          v-if="view === 'plans'"
-          class="utility"
-          data-action="existing-member"
-          @click="navigate('/manage')"
-        >
-          {{ viewer ? text('我的账户', 'Account') : text('已有订阅？登录', 'Sign in') }}
-        </button>
-        <button
-          v-if="view === 'account' && viewer"
-          class="utility"
-          :disabled="loggingOut"
-          data-action="logout"
-          @click="logout"
-        >
-          {{ text('退出登录', 'Sign out') }}
-        </button>
-        <button
-          class="icon close"
-          :aria-label="text('关闭', 'Close')"
-          data-action="dialog-close"
-          @click="emit('close')"
-        >
-          <XMarkIcon />
-        </button>
       </div>
-      <section ref="content" class="dialog-page" tabindex="-1">
-        <PressLibrary
-          v-if="reading"
-          embedded
-          :key="view + (current.entry ?? '') + (current.before ?? '')"
-          :page="view === 'archive' ? 'archive' : current.entry ? 'issue' : 'read'"
-          :entry="current.entry ?? ''"
-          :before="current.before ?? ''"
+      <button
+        v-else-if="view === 'plans'"
+        class="utility"
+        data-action="preview"
+        @click="navigate('/read')"
+      >
+        {{ text('试读本期', 'Preview') }}
+      </button>
+      <button v-else-if="viewer" class="utility" data-action="preview" @click="navigate('/read')">
+        {{ active ? text('阅读本期', 'Read') : text('试读本期', 'Preview') }}
+      </button>
+    </template>
+    <section ref="content" class="dialog-page" tabindex="-1">
+      <PressLibrary
+        v-if="reading"
+        embedded
+        :key="view + (current.entry ?? '') + (current.before ?? '')"
+        :page="view === 'archive' ? 'archive' : current.entry ? 'issue' : 'read'"
+        :entry="current.entry ?? ''"
+        :before="current.before ?? ''"
+        :latest="latest"
+        @navigate="navigate"
+        @close="emit('close')"
+        @ready="ready"
+        @retry="emit('retry')"
+      />
+      <div v-else-if="view === 'plans'" class="press-live membership catalog">
+        <SubscriptionPlans
+          :prices="prices"
+          :unavailable="unavailable"
+          :hide-sample="viewer?.sample_claimed"
+          @choose="(plan) => push({ page: 'account', plan })"
+          @retry="load"
+        />
+        <div class="access">
+          <span class="caption">{{
+            viewer ? viewer.email : text('已有订阅？', 'Already subscribed?')
+          }}</span>
+          <button class="accent" data-action="existing-member" @click="navigate('/manage')">
+            {{ viewer ? text('我的账户', 'Account') : text('登录', 'Sign in') }}
+          </button>
+        </div>
+      </div>
+      <div v-else-if="showLogin" class="press-live membership sign-in">
+        <ReaderLogin ref="login" :plan="current.plan" @signed-in="reset()" />
+      </div>
+      <template v-else-if="viewer">
+        <div class="account-line">
+          <div>
+            <bdi>{{ viewer.email }}</bdi
+            ><span v-if="status">{{ status }}</span>
+          </div>
+          <button :disabled="loggingOut" data-action="logout" @click="logout">
+            {{ text('退出登录', 'Sign out') }}
+          </button>
+        </div>
+        <p v-if="failed" role="alert">
+          {{ text('未能退出，请重试。', 'Sign out failed. Try again.') }}
+        </p>
+        <ReaderSubscription
+          :key="viewer.account_id"
+          :session="viewer"
+          :plan="current.plan"
+          token=""
+          page="manage"
+          :selection="returned ?? ''"
           :latest="latest"
+          @scroll-top="reset()"
           @navigate="navigate"
           @close="emit('close')"
-          @ready="ready"
           @retry="emit('retry')"
         />
-        <div v-else-if="view === 'plans'" class="press-live membership catalog">
-          <div class="offer-title">
-            <h1 class="headline">{{ text('订阅全球早晚刊', 'Subscribe to HotDay') }}</h1>
-            <button class="accent" data-action="preview" @click="navigate('/read')">
-              {{ text('试读本期 →', 'Preview issue →') }}
-            </button>
-          </div>
-          <p class="caption">
-            {{
-              text(
-                'Demo 每个邮箱可领一期样刊，免费和 Pro 共用一次领取机会。不会每天发刊。',
-                'One sample per email across both plans. No daily delivery during the demo.',
-              )
-            }}
-          </p>
-          <SubscriptionPlans
-            :prices="prices"
-            :unavailable="unavailable"
-            :hide-sample="viewer?.sample_claimed"
-            @choose="(plan) => push({ page: 'account', plan })"
-            @retry="load"
-          />
-        </div>
-        <div v-else-if="showLogin" class="press-live membership sign-in">
-          <ReaderLogin :plan="current.plan" @signed-in="reset()" />
-        </div>
-        <template v-else-if="viewer">
-          <div class="account-line">
-            <div>
-              <bdi>{{ viewer.email }}</bdi
-              ><span>{{ status }}</span>
-            </div>
-            <button data-action="preview" @click="navigate('/read')">
-              {{
-                active ? text('阅读本期 →', 'Read issue →') : text('试读本期 →', 'Preview issue →')
-              }}
-            </button>
-          </div>
-          <p v-if="failed" role="alert">
-            {{ text('未能退出，请重试。', 'Sign out failed. Try again.') }}
-          </p>
-          <ReaderSubscription
-            :key="viewer.account_id"
-            :session="viewer"
-            :plan="current.plan"
-            token=""
-            page="manage"
-            :selection="returned ?? ''"
-            :latest="latest"
-            @scroll-top="reset()"
-            @navigate="navigate"
-            @close="emit('close')"
-            @retry="emit('retry')"
-          />
-        </template>
-        <p v-else class="loading" role="status">{{ text('正在读取账户…', 'Checking account…') }}</p>
-      </section>
-    </div>
-  </dialog>
+      </template>
+      <p v-else class="loading" role="status">{{ text('正在读取账户…', 'Checking account…') }}</p>
+    </section>
+  </ToolSheet>
 </template>
 
 <style scoped>
-.reader-dialog {
-  --header-height: 0px;
-  margin: auto;
-  padding: 0;
-  width: min(940px, calc(100% - 60px));
-  max-width: none;
-  max-height: none;
-  color: var(--ink);
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  box-shadow: 0 22px 100px #07162933;
-  font: 400 var(--text-body) / 1.6 var(--sans);
-  overflow: hidden;
-}
-.reader-dialog::backdrop {
-  background: rgb(13 22 33 / 42%);
-  backdrop-filter: blur(3px);
-}
-.reader-dialog.compact {
-  width: min(520px, calc(100% - 48px));
-}
-.reader-dialog.reading {
-  width: min(840px, calc(100% - 48px));
-}
-.reader-window {
-  max-height: min(92dvh, 1020px);
-  display: flex;
-  flex-direction: column;
-  --pad: clamp(24px, 3vw, 40px);
-}
-.toolbar,
-.account-line,
-.offer-title {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-.toolbar {
-  flex: none;
-  min-height: 64px;
-  margin-inline: var(--pad);
-  border-bottom: 1px solid var(--rule);
-}
-.toolbar h2 {
-  margin-right: auto;
-  font: 700 20px/1.3 var(--serif);
-  color: var(--ink);
-}
-.toolbar button,
-.account-line button,
-.offer-title button {
-  min-height: 44px;
-  font-size: var(--text-meta);
-}
-.toolbar .icon {
-  width: 40px;
+.back {
   display: grid;
   place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-left: -10px;
+  border-radius: 50%;
   flex: none;
 }
-.toolbar .icon:first-child {
-  margin-left: -9px;
-}
-.toolbar .close {
-  margin-right: -9px;
-}
-.icon svg {
+.back svg {
   width: 22px;
-  height: 22px;
 }
-.toolbar .subscribe {
-  background: var(--navy);
-  color: white;
-  border-radius: 4px;
-  min-height: 36px;
-  padding: 6px 16px;
+.back:hover {
+  background: var(--wash);
 }
-.dark .toolbar .subscribe {
-  background: var(--ink);
-  color: var(--paper);
+.utility,
+.edition-actions,
+.account-line button,
+.access button {
+  font-size: var(--text-meta);
+  line-height: 22px;
+  min-height: 40px;
+  white-space: nowrap;
+  flex: none;
 }
-.toolbar .utility,
-.account-line button {
+.utility,
+.subscribe,
+.edition-actions button:hover,
+.account-line button:hover {
   color: var(--accent);
 }
-.toolbar button:hover,
-.account-line button:hover {
+.utility:hover,
+.subscribe:hover {
   text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.edition-actions {
+  display: flex;
+  gap: 20px;
 }
 .dialog-page {
+  --header-height: 0px;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
-  padding: clamp(22px, 3.3vw, 38px) var(--pad) var(--pad);
   outline: none;
+  /* Keep focus outlines and row hovers inside the scrollable area. */
+  padding-inline: 10px;
+  margin-inline: -10px;
 }
 .dialog-page :deep(.press-live) {
   width: auto;
@@ -397,9 +315,6 @@ function ready() {
 .dialog-page :deep(.membership .management.gate) {
   margin: 0;
   max-width: none;
-}
-.dialog-page :deep(.membership .management) {
-  gap: 26px 40px;
 }
 .dialog-page :deep(.read .feature) {
   grid-template-columns: 18% minmax(0, 1fr);
@@ -411,109 +326,55 @@ function ready() {
 .dialog-page :deep(.read .intro) {
   gap: 12px;
 }
-.offer-title,
-.account-line {
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 2px 16px;
-}
-.catalog > p {
-  margin: 10px 0 24px;
-}
-.account-line {
-  margin: -10px 0 20px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--rule);
-}
+.account-line,
+.access,
 .account-line div {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 14px;
+  gap: 4px 14px;
   overflow-wrap: anywhere;
 }
-.account-line span {
-  color: var(--muted);
-  font-size: 14px;
+.access {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+  margin-top: 18px;
+  gap: 8px;
+  justify-content: center;
 }
+.account-line {
+  justify-content: space-between;
+  margin: 0 0 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.account-line div {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.account-line span,
+.account-line button,
 .loading {
-  padding: 20px 0;
   color: var(--muted);
-}
-.reader-dialog[open] {
-  animation: show-reader 0.18s ease-out;
-}
-@keyframes show-reader {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .reader-dialog[open] {
-    animation: none;
-  }
-}
-@media (max-width: 700px) {
-  .reader-dialog,
-  .reader-dialog.reading,
-  .reader-dialog.compact {
-    width: calc(100% - 20px);
-    border-radius: 10px;
-  }
-  .reader-window {
-    --pad: 18px;
-    max-height: 94dvh;
-  }
-  .toolbar {
-    min-height: 56px;
-    gap: 10px;
-  }
-  .toolbar h2 {
-    font-size: 17px;
-  }
-  .toolbar .icon {
-    width: 32px;
-  }
-  .toolbar .subscribe {
-    padding: 5px 11px;
-  }
-  .offer-title .headline {
-    font-size: 23px;
-  }
-
-  .dialog-page :deep(.read .headline) {
-    font-size: 21px;
-  }
-  .catalog > p {
-    margin: 5px 0 16px;
-  }
-  .account-line {
-    font-size: 14px;
-    margin-bottom: 16px;
-  }
-  .dialog-page :deep(.membership .management) {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  font-size: var(--text-meta);
 }
 @media (max-width: 600px) {
   .dialog-page :deep(.read .feature) {
     gap: 14px;
     grid-template-columns: minmax(0, 1fr) 24%;
   }
-}
-@media (max-width: 365px) {
-  .reader-window {
-    --pad: 14px;
+  .dialog-page :deep(.read .headline) {
+    font-size: 21px;
   }
-  .toolbar {
-    gap: 6px;
+  .edition-actions {
+    gap: 20px;
+    justify-content: space-between;
   }
-  .toolbar .subscribe {
-    padding: 5px 8px;
+  .account-line {
+    font-size: var(--text-meta);
   }
-  .toolbar h2 {
-    font-size: 16px;
+  .back {
+    width: 32px;
+    margin-right: -4px;
   }
 }
 </style>

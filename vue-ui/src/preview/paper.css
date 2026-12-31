@@ -293,7 +293,7 @@ html {
 #app .agent-launcher {
   display: none;
 }
-#app dialog:not(.agent-panel):not(.reader-dialog) {
+#app dialog:not(.agent-panel) {
   color: var(--ink);
   background: var(--paper);
   font-family: inherit;
@@ -451,7 +451,7 @@ html {
   .edition-journal .board:nth-child(even) {
     border: 0;
   }
-  #app dialog:not(.agent-panel):not(.reader-dialog) {
+  #app dialog:not(.agent-panel) {
     padding: 18px;
   }
   .sheet > header {

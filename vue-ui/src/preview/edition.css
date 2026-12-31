@@ -14,6 +14,7 @@
   --muted: #625f59;
   --accent: #ac321d;
   --rule: #dad7d0;
+  --wash: #f0eee8;
   --navy: #11243e;
   /* The sample fonts cover only the design copy. Use complete system faces for live text. */
   --sans:
@@ -656,6 +657,7 @@
   --muted: #bdb9b1;
   --grey: #aba89f;
   --rule: #403f3b;
+  --wash: #383631;
 }
 html.dark,
 html.dark body {

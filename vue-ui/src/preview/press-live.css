@@ -7,9 +7,6 @@
   overflow-wrap: anywhere;
   text-align: left;
   outline: none;
-  --headline: var(--navy);
-}
-.dark .press-live {
   --headline: var(--ink);
 }
 .press-live :where(a, button) {
@@ -62,20 +59,42 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: var(--navy);
-  color: white;
-  border-radius: 5px;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 6px;
   min-height: 44px;
   padding: 8px 18px;
   font-weight: 500;
 }
-.dark .press-live .primary {
-  background: var(--ink);
-  color: var(--paper);
-}
 .press-live .primary:hover {
   text-decoration: none;
-  background: var(--accent);
+  filter: brightness(0.93);
+}
+.press-live .secondary {
+  border-radius: 6px;
+  min-height: 44px;
+  padding: 8px 18px;
+  background: var(--wash);
+  color: var(--ink);
+}
+.press-live .secondary:hover {
+  text-decoration: none;
+  filter: brightness(0.93);
+}
+.press-live .action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+.press-live .action-row > :is(a, button) {
+  text-align: center;
+}
+@media (max-width: 500px) {
+  .press-live .action-row > :is(a, button) {
+    flex: auto;
+  }
 }
 .press-live .headline {
   color: var(--headline);

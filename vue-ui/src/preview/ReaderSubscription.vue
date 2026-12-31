@@ -498,7 +498,10 @@ function change(action: typeof current.value) {
           </p>
         </template>
       </section>
-      <section class="controls">
+      <section
+        v-if="showSettings || !session || ['active', 'paused'].includes(reader.status) || busy"
+        class="controls"
+      >
         <template v-if="showSettings">
           <template v-if="pilot">
             <h2 class="title">{{ text('收刊偏好', 'Email preferences') }}</h2>
@@ -510,7 +513,7 @@ function change(action: typeof current.value) {
                       'Sample already claimed. You can save preferences, but the demo will not send another copy.',
                     )
                   : text(
-                      'Demo 只寄一期样刊。选择刊次和邮件格式后，点下方按钮领取。',
+                      'Demo 仅寄送一期样刊，不会每天发送。',
                       'Choose the edition and email format for your one demo issue, then request your sample below.',
                     )
               }}
@@ -519,7 +522,7 @@ function change(action: typeof current.value) {
           <form @submit.prevent="change('preferences')">
             <fieldset :disabled="busy" class="fields">
               <ReaderPreferences v-model="prefs" />
-              <div class="row">
+              <div class="action-row">
                 <button
                   v-if="pilot && !reader.sample_claimed && !paused && !reader.suppressed"
                   type="button"
@@ -527,16 +530,20 @@ function change(action: typeof current.value) {
                   data-action="claim-sample"
                   @click="change('sample')"
                 >
-                  {{ text('保存并领取样刊 →', 'Save and get sample →') }}
+                  {{ text('保存并领取样刊', 'Save and get sample') }}
                 </button>
                 <button
                   type="submit"
-                  :class="!pilot || reader.sample_claimed ? 'primary' : 'accent'"
+                  :class="
+                    !pilot || reader.sample_claimed || paused || reader.suppressed
+                      ? 'primary'
+                      : 'secondary'
+                  "
                   data-action="preferences"
                 >
                   {{
                     session?.mail_status === 'pending'
-                      ? text('开启收刊并保存偏好', 'Enable delivery and save preferences')
+                      ? text('开启收刊并保存', 'Enable delivery and save')
                       : text('保存偏好', 'Save preferences')
                   }}
                 </button>
@@ -849,7 +856,7 @@ function change(action: typeof current.value) {
 .membership .management {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: clamp(30px, 5vw, 72px);
+  gap: 26px 40px;
 }
 .membership .management.gate {
   display: block;
@@ -868,8 +875,11 @@ function change(action: typeof current.value) {
 .membership .identity {
   margin-bottom: 12px;
 }
+.membership .controls .title {
+  line-height: 32px;
+}
 .membership .delivery-note {
-  margin: 8px 0 24px;
+  margin: 10px 0 18px;
 }
 .membership .record [role='status'] {
   scroll-margin-top: calc(var(--header-height) + 24px);
@@ -879,7 +889,7 @@ function change(action: typeof current.value) {
   color: var(--headline);
   margin: 8px 0;
 }
-.membership .record dl {
+.membership .record > dl {
   display: grid;
   gap: 12px 18px;
   grid-template-columns: 1fr auto;
@@ -893,13 +903,13 @@ function change(action: typeof current.value) {
 .membership .record dt {
   color: var(--muted);
 }
-.membership .controls > form {
-  padding-bottom: 26px;
+.membership .controls > form:not(:last-child) {
+  padding-bottom: 18px;
   border-bottom: 1px solid var(--rule);
-  margin-bottom: 24px;
+  margin-bottom: 12px;
 }
 .membership .controls legend {
-  font-weight: 600;
+  font-weight: 500;
 }
 .membership .cancel button,
 .membership .rating {
@@ -914,6 +924,10 @@ function change(action: typeof current.value) {
 @media (max-width: 900px) {
   .membership .management {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .membership .management:not(.gate) .controls {
+    border-top: 1px solid var(--rule);
+    padding-top: 20px;
   }
   .membership > header {
     margin-bottom: 22px;

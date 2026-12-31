@@ -26,6 +26,7 @@ const exhausted = computed(() => (ticket.value?.failures ?? 0) >= 5)
 const address = computed(() => email.value.trim().toLowerCase())
 const sameAddress = computed(() => !!ticket.value && address.value === ticket.value.address)
 const enteringCode = computed(() => sameAddress.value && !editing.value)
+defineExpose({ enteringCode })
 const deadline = ref(0)
 const waitAddress = ref('')
 const seconds = ref(0)
@@ -39,14 +40,14 @@ const intro = computed(() => {
   if (props.plan) {
     const period = props.plan === 'year' ? text('年付', 'annual') : text('月付', 'monthly')
     return text(
-      '登录后继续查看 Pro ' + period + '方案。登录不会开通会员或扣款。',
+      '登录后确认 Pro ' + period + '方案。此步骤不会扣款。',
       'Sign in to review your ' +
         period +
         ' Pro plan. You’ll confirm separately before subscribing.',
     )
   }
   return text(
-    '用邮箱验证码登录，查看和管理订阅。',
+    '用邮箱验证码登录，即可查看和管理订阅。',
     'Sign in with an email code to view and manage your subscription.',
   )
 })
@@ -190,30 +191,16 @@ async function verify() {
 </script>
 
 <template>
-  <form
-    class="reader-login"
-    aria-labelledby="login-title"
-    :aria-busy="busy"
-    @submit.prevent="enteringCode ? verify() : send()"
-  >
-    <div>
-      <h2 id="login-title">
-        {{
-          enteringCode
-            ? text('输入验证码', 'Enter your code')
-            : text('登录 HotDay', 'Sign in to HotDay')
-        }}
-      </h2>
-      <p v-if="enteringCode && ticket" id="login-destination" class="caption" role="status">
-        {{
-          resent
-            ? text('新验证码已发送至 ', 'New code sent to ')
-            : text('验证码已发送至 ', 'Code sent to ')
-        }}<bdi>{{ ticket.address }}</bdi
-        >{{ text('，10 分钟内有效。', '. It expires in 10 minutes.') }}
-      </p>
-      <p v-else class="caption">{{ intro }}</p>
-    </div>
+  <form class="reader-login" :aria-busy="busy" @submit.prevent="enteringCode ? verify() : send()">
+    <p v-if="enteringCode && ticket" id="login-destination" class="caption" role="status">
+      {{
+        resent
+          ? text('新验证码已发送至 ', 'New code sent to ')
+          : text('验证码已发送至 ', 'Code sent to ')
+      }}<bdi>{{ ticket.address }}</bdi
+      >{{ text('，10 分钟内有效。', '. It expires in 10 minutes.') }}
+    </p>
+    <p v-else class="caption">{{ intro }}</p>
     <template v-if="enteringCode">
       <label for="login-code">
         {{ text('6 位验证码', 'Six-digit code') }}
@@ -245,6 +232,7 @@ async function verify() {
           v-model.trim="email"
           type="email"
           name="email"
+          placeholder="name@example.com"
           autocomplete="email"
           autocapitalize="none"
           :spellcheck="false"
@@ -282,7 +270,7 @@ async function verify() {
         data-action="login-verify"
         :disabled="busy || exhausted"
       >
-        {{ busy && verifying ? text('登录中…', 'Signing in…') : text('登录 →', 'Sign in →') }}
+        {{ busy && verifying ? text('登录中…', 'Signing in…') : text('登录', 'Sign in') }}
       </button>
       <div class="row spread caption">
         <button type="button" data-action="login-edit" :disabled="busy" @click="switchStep(true)">
@@ -302,11 +290,7 @@ async function verify() {
     <template v-else>
       <button type="submit" class="primary" data-action="login-send" :disabled="busy || waiting">
         {{
-          busy
-            ? text('发送中…', 'Sending…')
-            : waiting
-              ? retryText
-              : text('发送验证码 →', 'Send code →')
+          busy ? text('发送中…', 'Sending…') : waiting ? retryText : text('发送验证码', 'Send code')
         }}
       </button>
       <button
@@ -325,26 +309,35 @@ async function verify() {
 
 <style scoped>
 .reader-login {
-  width: min(100%, 420px);
-  margin-inline: auto;
+  width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 20px;
-}
-h2 {
-  color: var(--headline);
-  font: 700 clamp(24px, 4vw, 32px) / 1.35 var(--serif);
-  margin-bottom: 8px;
 }
 bdi {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 label {
-  font-weight: 600;
+  font-weight: 500;
 }
-input {
+.reader-login input {
   font-weight: 400;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  margin-top: 8px;
+  background: transparent;
+}
+.reader-login input:focus {
+  border-color: var(--ink);
+  outline: 1px solid var(--ink);
+  outline-offset: -1px;
+}
+.reader-login input[aria-invalid='true'] {
+  border-color: var(--accent);
+}
+.reader-login input::placeholder {
+  color: var(--muted);
 }
 .reader-login .digits {
   letter-spacing: 0.32em;

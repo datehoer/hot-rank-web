@@ -165,7 +165,11 @@ onBeforeUnmount(() => {
             ? 'HotDay Pro'
             : billingOnly
               ? text('会员续订', 'Renewal')
-              : text('订阅方案', 'Subscription plans')
+              : paidPlan(selected) || mismatch
+                ? text('确认订阅', 'Review plan')
+                : !changing && (selected === 'sample' || claimed)
+                  ? text('免费样刊', 'Free sample')
+                  : text('订阅方案', 'Plans')
         }}
       </h2>
       <button
@@ -174,14 +178,12 @@ onBeforeUnmount(() => {
         :disabled="busy"
         @click="update('status')"
       >
-        {{ text('刷新状态', 'Refresh status') }}
+        {{ text('刷新状态', 'Refresh') }}
       </button>
     </header>
     <p v-if="error !== null" class="accent" role="alert">
       <a v-if="error === 410" href="#live/manage">
-        {{
-          text('链接已过期，登录管理订阅 →', 'Link expired. Sign in to manage your subscription →')
-        }}
+        {{ text('链接已过期，登录管理订阅', 'Link expired. Sign in to manage your subscription') }}
       </a>
       <template v-else>
         {{
@@ -207,17 +209,17 @@ onBeforeUnmount(() => {
             {{ text('本次选择', 'New selection') }} ·
             {{ paidPlan(choice) ? price(choice) : text('免费样刊', 'Free sample') }}
           </p>
-          <div class="row">
+          <div class="action-row">
             <button
               class="primary"
               :disabled="busy"
               data-action="billing-switch"
               @click="update('abandon')"
             >
-              {{ text('放弃旧订单，继续新选择 →', 'Discard old order and continue →') }}
+              {{ text('放弃旧订单，继续新选择', 'Discard old order and continue') }}
             </button>
             <button
-              class="accent"
+              class="secondary"
               :disabled="busy"
               data-action="keep-order"
               @click="choose(member.pending)"
@@ -227,7 +229,13 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <template v-else-if="paidPlan(selected)">
-          <h3>{{ text('HotDay Pro 订阅', 'HotDay Pro') }} · {{ price(selected) }}</h3>
+          <div class="row spread plan-line">
+            <span
+              >HotDay Pro ·
+              {{ selected === 'month' ? text('月付', 'Monthly') : text('年付', 'Annual') }}</span
+            >
+            <strong>{{ price(selected) }}</strong>
+          </div>
           <p v-if="pending" role="status">
             {{
               returning === 'success'
@@ -244,21 +252,21 @@ onBeforeUnmount(() => {
           <p class="caption">
             {{
               text(
-                'Stripe 测试付款，按所选周期模拟续订。仅使用测试卡，不会实际扣款。',
-                'Stripe test checkout with simulated renewals. Use a test card only. No real charges.',
+                'Stripe 将按所选周期模拟续订。请使用测试卡，不会实际扣款。',
+                'Stripe simulates renewal. Use a test card only. No real charges.',
               )
             }}
           </p>
-          <p v-if="session && !claimed && !billingOnly">
+          <p v-if="session && !claimed && !billingOnly" class="caption">
             {{
               text(
-                '付款后可在会员中心领取一期样刊。付款不会自动发刊。',
+                '付款后可在会员中心领取一期样刊，不会自动发刊。',
                 'Claim one sample in your account after checkout. Payment does not start delivery.',
               )
             }}
           </p>
           <TestCard v-if="!billingOnly" :claimed="claimed" />
-          <div class="row">
+          <div class="action-row">
             <button
               v-if="!billingOnly"
               class="primary"
@@ -268,20 +276,20 @@ onBeforeUnmount(() => {
             >
               {{
                 pending
-                  ? text('继续测试付款 →', 'Continue checkout →')
-                  : text('前往测试付款 →', 'Go to checkout →')
+                  ? text('继续测试付款', 'Continue checkout')
+                  : text('前往测试付款', 'Go to checkout')
               }}
             </button>
             <button
               v-if="pending"
               :disabled="busy"
-              class="accent"
+              class="secondary"
               data-action="billing-abandon"
               @click="update('abandon')"
             >
               {{ text('放弃本次付款', 'Discard checkout') }}
             </button>
-            <button v-else class="accent" :disabled="busy" @click="choose()">
+            <button v-else class="secondary" :disabled="busy" @click="choose()">
               {{ text('更换方案', 'Change plan') }}
             </button>
           </div>
@@ -302,7 +310,7 @@ onBeforeUnmount(() => {
                   : text('邮件已暂停，可直接在线阅读。', 'Delivery is paused. You can read online.')
             }}
           </p>
-          <div class="row">
+          <div class="action-row">
             <button
               v-if="allowSample"
               class="primary"
@@ -322,61 +330,76 @@ onBeforeUnmount(() => {
               data-action="read-sample"
               @click="emit('preview')"
             >
-              {{ text('阅读最新一期 →', 'Read latest →') }}
+              {{ text('阅读最新一期', 'Read latest') }}
             </button>
             <a v-else class="primary" href="#live/read">{{
-              text('阅读最新一期 →', 'Read latest →')
+              text('阅读最新一期', 'Read latest')
             }}</a>
-            <button class="accent" @click="choose()">
+            <button class="secondary" @click="choose()">
               {{ text('查看 Pro 方案', 'View Pro plans') }}
             </button>
           </div>
         </template>
         <template v-else>
-          <p v-if="session" class="caption">
-            {{
-              text(
-                'Demo 每个邮箱共可领取一期样刊，不会每天发刊。',
-                'One sample per address across all plans. No daily delivery in this demo.',
-              )
-            }}
-          </p>
           <SubscriptionPlans :prices="member.prices" :hide-sample="!allowSample" @choose="choose" />
         </template>
       </template>
       <template v-else>
-        <p role="status" class="row spread">
-          <strong v-if="member.tier === 'free' && ['active', 'trialing'].includes(member.status)">{{
-            text('本期已结束，等待更新', 'Period ended, awaiting update')
-          }}</strong>
-          <strong v-else-if="receipt">{{
-            text('已完成测试付款，会员已开通', 'Test checkout complete. Your membership is active.')
-          }}</strong>
-          <strong v-else>{{ labels[member.status] }}</strong>
-          <span v-if="member.plan">{{ price(member.plan) }}</span>
+        <p v-if="receipt" role="status" class="accent">
+          {{
+            text('测试付款成功，会员已开通', 'Test checkout complete. Your membership is active.')
+          }}
         </p>
-        <template
-          v-if="
-            session &&
-            ['pending', 'unsubscribed'].includes(session.mail_status) &&
-            member.tier === 'pro'
-          "
-        >
-          <p>
+        <dl class="billing-facts">
+          <dt>{{ text('会员状态', 'Status') }}</dt>
+          <dd role="status">
             {{
-              session.mail_status === 'pending'
-                ? text(
-                    '尚未开启收刊。可先设置偏好，确定后再领取样刊。',
-                    'Delivery is off. Choose your preferences and claim your sample when ready.',
-                  )
-                : text(
-                    '邮件已退订，会员仍有效。',
-                    'Email delivery is off. Your membership is active.',
-                  )
+              member.tier === 'free' && ['active', 'trialing'].includes(member.status)
+                ? text('本期已结束，等待更新', 'Period ended, awaiting update')
+                : labels[member.status]
             }}
-          </p>
+          </dd>
+          <template v-if="member.plan">
+            <dt>{{ text('订阅方案', 'Plan') }}</dt>
+            <dd>{{ price(member.plan) }}</dd>
+          </template>
+          <template v-if="canRenew && member.period_end">
+            <dt>
+              {{
+                member.status === 'trialing'
+                  ? text('试用至', 'Trial ends')
+                  : member.cancel_at_period_end || member.status !== 'active'
+                    ? text('本期至', 'Period ends')
+                    : text('下次续订', 'Next renewal')
+              }}
+            </dt>
+            <dd>{{ date(member.period_end) }}</dd>
+          </template>
+          <template v-if="canRenew">
+            <dt>{{ text('自动续订', 'Auto-renewal') }}</dt>
+            <dd>
+              {{ member.cancel_at_period_end ? text('已关闭', 'Off') : text('已开启', 'On') }}
+            </dd>
+          </template>
+          <template v-if="session && member.tier === 'pro'">
+            <dt>{{ text('邮件收刊', 'Delivery') }}</dt>
+            <dd>
+              {{
+                session.suppressed
+                  ? text('已停止', 'Disabled')
+                  : {
+                      pending: text('未开启', 'Off'),
+                      active: text('已开启', 'On'),
+                      paused: text('已暂停', 'Paused'),
+                      unsubscribed: text('已退订', 'Unsubscribed'),
+                    }[session.mail_status]
+              }}
+            </dd>
+          </template>
+        </dl>
+        <template v-if="session?.mail_status === 'unsubscribed' && member.tier === 'pro'">
           <button
-            v-if="!session.suppressed && session.mail_status === 'unsubscribed'"
+            v-if="!session.suppressed"
             :disabled="sending"
             class="accent"
             data-action="reactivate"
@@ -386,29 +409,20 @@ onBeforeUnmount(() => {
           </button>
         </template>
         <template v-if="canRenew">
-          <p v-if="member.period_end">
-            {{
-              member.status === 'trialing'
-                ? text('试用至', 'Trial ends')
-                : member.cancel_at_period_end || member.status !== 'active'
-                  ? text('本期至', 'Period ends')
-                  : text('下次续订', 'Next renewal')
-            }}
-            · {{ date(member.period_end) }}
-          </p>
           <p class="caption">
             {{
-              text(
-                '测试会员不会实际扣款。退订邮件不会取消自动续订。',
-                'No real charges. Unsubscribing from emails does not stop renewal.',
-              )
+              member.cancel_at_period_end
+                ? text('本期结束后将停止续订。', 'Your membership ends after this period.')
+                : text(
+                    '测试会员不会实际扣款。退订邮件不影响续订。',
+                    'No real charges. Turning off emails does not cancel renewal.',
+                  )
             }}
           </p>
-          <p v-if="member.cancel_at_period_end">{{ text('已关闭自动续订', 'Auto-renewal off') }}</p>
           <button
             v-if="!confirming"
             ref="renewalButton"
-            class="accent"
+            class="secondary"
             :disabled="busy"
             :data-action="member.cancel_at_period_end ? 'billing-resume' : 'billing-cancel'"
             @click="confirmRenewal(true)"
@@ -430,7 +444,7 @@ onBeforeUnmount(() => {
                     )
               }}
             </p>
-            <div class="row" @keydown.esc.stop="confirmRenewal(false)">
+            <div class="action-row" @keydown.esc.stop="confirmRenewal(false)">
               <button
                 ref="confirmButton"
                 class="primary"
@@ -444,7 +458,7 @@ onBeforeUnmount(() => {
                     : text('确认取消续订', 'Confirm cancellation')
                 }}
               </button>
-              <button data-action="billing-back" @click="confirmRenewal(false)">
+              <button class="secondary" data-action="billing-back" @click="confirmRenewal(false)">
                 {{ text('保持现状', 'Keep current setting') }}
               </button>
             </div>
@@ -458,21 +472,47 @@ onBeforeUnmount(() => {
 <style scoped>
 .billing {
   display: grid;
-  gap: 16px;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   width: 100%;
 }
 .billing header {
-  border-bottom: 1px solid var(--rule);
-  padding-bottom: 12px;
+  gap: 4px 14px;
 }
 .billing .title {
-  color: var(--headline);
-  font-size: 24px;
+  color: var(--ink);
+  font-size: 20px;
 }
 .billing h3 {
-  font: 700 clamp(20px, 2.6vw, 26px) / 1.45 var(--serif);
+  font: 500 16px/26px var(--sans);
   color: var(--headline);
+}
+.billing .plan-line {
+  font-weight: 500;
+  border-block: 1px solid var(--rule);
+  padding-block: 14px;
+}
+.plan-line strong {
+  font: 700 19px/26px var(--serif);
+}
+.billing .billing-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 0;
+  border-block: 1px solid var(--rule);
+}
+.billing-facts dt {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.billing-facts dd {
+  text-align: right;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .billing > button {
   justify-self: start;

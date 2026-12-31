@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { CheckIcon } from '@heroicons/vue/24/outline'
 import { useReaderText } from './readerText'
 import { pilot, usePreferenceText, type Preferences } from './newsletter'
 
@@ -12,7 +13,7 @@ const formats = ['light', 'full', 'brief'] as const
 <template>
   <fieldset>
     <legend>{{ text('接收刊次', 'Editions') }}</legend>
-    <div class="options-row">
+    <div class="options-row" :class="{ editions: pilot }">
       <label v-for="slot in slots" :key="slot">
         <input v-model="prefs.slot" type="radio" name="slot" :value="slot" />
         {{ pilot && slot === 'both' ? text('最新一期', 'Latest') : delivery(slot) }}
@@ -25,10 +26,10 @@ const formats = ['light', 'full', 'brief'] as const
   </fieldset>
   <fieldset>
     <legend>{{ text('邮件形式', 'Email format') }}</legend>
-    <div class="format-list">
+    <div class="format-list" :class="{ formats: pilot }">
       <label v-for="choice in formats" :key="choice">
         <input v-model="prefs.format" type="radio" name="format" :value="choice" />
-        {{ format(choice) }}
+        <span>{{ format(choice) }}</span>
         <span class="caption">
           {{
             {
@@ -41,6 +42,7 @@ const formats = ['light', 'full', 'brief'] as const
             }[choice]
           }}
         </span>
+        <CheckIcon v-if="pilot && prefs.format === choice" aria-hidden="true" />
       </label>
     </div>
   </fieldset>
@@ -93,6 +95,71 @@ label:has(:checked) {
   .caption {
     grid-column: 2;
     margin-left: 0;
+  }
+}
+.editions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.editions label,
+.formats label {
+  position: relative;
+  min-height: 44px;
+  border-radius: 6px;
+}
+.editions label {
+  justify-content: center;
+  background: var(--wash);
+  font-size: var(--text-meta);
+}
+.editions label:has(:checked) {
+  background: var(--ink);
+  color: var(--paper);
+}
+.formats label {
+  grid-template-columns: minmax(3em, max-content) minmax(0, 1fr) 18px;
+  gap: 4px 12px;
+  padding: 6px 0;
+}
+.formats .caption {
+  margin: 0;
+  grid-column: 2;
+  line-height: 21px;
+}
+.formats svg {
+  width: 18px;
+  grid-column: 3;
+  stroke-width: 2;
+}
+.editions label:hover {
+  filter: brightness(0.93);
+}
+.formats label:hover {
+  color: var(--accent);
+}
+:is(.formats, .editions) label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+:is(.formats, .editions) label input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+@media (max-width: 450px) {
+  .formats label {
+    grid-template-columns: 1fr 18px;
+    row-gap: 1px;
+  }
+  .formats .caption {
+    grid-column: 1;
+  }
+  .formats svg {
+    grid-area: 1/2/3/3;
   }
 }
 </style>

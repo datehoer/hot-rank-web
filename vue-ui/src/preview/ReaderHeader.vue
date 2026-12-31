@@ -123,7 +123,6 @@ watch([() => props.tab, () => props.active, en], reveal, { flush: 'post' })
             ? text('我的账户 · HotDay Pro', 'My account · HotDay Pro')
             : undefined
         "
-        :class="{ signed: viewer }"
         :data-action="viewer ? 'account' : 'login'"
         aria-haspopup="dialog"
         @click="emit('account')"
@@ -131,7 +130,7 @@ watch([() => props.tab, () => props.active, en], reveal, { flush: 'post' })
         {{
           viewer
             ? viewer.membership?.tier === 'pro'
-              ? 'Pro'
+              ? text('会员', 'Pro')
               : text('账户', 'Account')
             : text('登录', 'Sign in')
         }}
@@ -154,30 +153,23 @@ watch([() => props.tab, () => props.active, en], reveal, { flush: 'post' })
 
 <style scoped>
 .reader-account {
+  position: relative;
   flex: none;
-  min-height: 36px;
-  padding: 5px 17px;
-  border: 1px solid var(--ink);
-  border-radius: 4px;
-  font: 500 15px/1.5 var(--sans);
-  color: var(--paper);
-  background: var(--ink);
+  font: inherit;
+  min-height: 44px;
 }
-.reader-account.signed {
-  color: var(--ink);
-  background: transparent;
+.header-flow.fade-right + .reader-account::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 0.5em);
+  left: -9px;
+  height: 1em;
+  border-left: 1px solid var(--rule);
 }
 .reader-account:hover {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--paper);
+  color: var(--accent);
 }
 @media (max-width: 760px) {
-  .reader-account {
-    font-size: 14px;
-    padding-inline: 11px;
-    min-height: 34px;
-  }
   .brand-row:has(.reader-account) .reader-actions .contact {
     display: none;
   }

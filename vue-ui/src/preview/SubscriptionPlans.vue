@@ -1,45 +1,56 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ChevronRightIcon } from '@heroicons/vue/24/outline'
 import { useReaderText } from './readerText'
 import { dollars, type Offer, type Prices } from './checkout'
 
 const props = defineProps<{ prices?: Prices; unavailable?: boolean; hideSample?: boolean }>()
 const emit = defineEmits<{ choose: [offer: Offer]; retry: [] }>()
 const { text } = useReaderText()
+const periods = ['month', 'year'] as const
 const saving = computed(() =>
   props.prices ? Math.round((1 - props.prices.year / (12 * props.prices.month)) * 100) : 0,
 )
 </script>
 
 <template>
-  <div class="offers" :class="{ single: hideSample }">
-    <section class="pro">
-      <h2>HotDay Pro</h2>
-      <p>
+  <div class="offers">
+    <p class="caption">
+      {{
+        text(
+          'Demo 每个邮箱只寄一期样刊，升级后不重发。',
+          'One sample per email across all plans. No daily delivery in this demo.',
+        )
+      }}
+    </p>
+    <section>
+      <h3>HotDay Pro</h3>
+      <p class="caption">
         {{
           text(
-            '自选早刊或晚刊，可附完整 PDF。随时取消续订。',
-            'Choose editions, email format and PDF attachments. Cancel renewal anytime in your account.',
+            '可选早刊、晚刊和 PDF 附件，随时关闭续订。',
+            'Choose an edition and receive a PDF attachment. Cancel renewal anytime.',
           )
         }}
       </p>
-      <div v-if="prices" class="options">
-        <button data-action="choose-month" @click="emit('choose', 'month')">
-          <span>{{ text('月付', 'Monthly') }}</span>
-          <span
-            ><b>{{ dollars(prices.month) }}</b> {{ text('/ 月', '/ mo') }}</span
-          >
-          <span aria-hidden="true">→</span>
-        </button>
-        <button data-action="choose-year" @click="emit('choose', 'year')">
-          <span
-            >{{ text('年付', 'Annual') }}
-            <em v-if="saving > 0">{{ text('省 ', 'Save ') }}{{ saving }}%</em></span
-          >
-          <span
-            ><b>{{ dollars(prices.year) }}</b> {{ text('/ 年', '/ yr') }}</span
-          >
-          <span aria-hidden="true">→</span>
+      <div v-if="prices" class="periods">
+        <button
+          v-for="period in periods"
+          :key="period"
+          :data-action="'choose-' + period"
+          @click="emit('choose', period)"
+        >
+          <span class="option-name">
+            {{ period === 'month' ? text('月付', 'Monthly') : text('年付', 'Annual') }}
+            <small v-if="period === 'year' && saving > 0"
+              >{{ text('省 ', 'Save ') }}{{ saving }}%</small
+            >
+          </span>
+          <span class="price"
+            ><b>{{ dollars(prices[period]) }}</b>
+            {{ period === 'month' ? text('/ 月', '/ mo') : text('/ 年', '/ yr') }}
+          </span>
+          <ChevronRightIcon aria-hidden="true" />
         </button>
       </div>
       <p v-else-if="unavailable" role="alert">
@@ -47,162 +58,127 @@ const saving = computed(() =>
         <button class="accent" @click="emit('retry')">{{ text('重试', 'Retry') }}</button>
       </p>
       <p v-else role="status">{{ text('正在读取价格…', 'Loading prices…') }}</p>
-      <small class="caption">{{
-        text(
-          'Stripe 模拟付款和续订，不会实际扣款。',
-          'Stripe test checkout and simulated renewals. No real charges.',
-        )
-      }}</small>
-    </section>
-    <section v-if="!hideSample" class="free">
-      <h2>{{ text('免费样刊', 'Free sample') }}</h2>
-      <p>
+      <p class="caption">
         {{
           text(
-            '先读一期再决定。确认邮箱后，收取本期正文和 PDF 下载链接。',
-            'Try one issue by email with the full text and a PDF download link.',
+            'Stripe 测试付款和续订，不会实际扣款。',
+            'Stripe test checkout and renewal. No real charges.',
           )
         }}
       </p>
-      <button data-action="choose-sample" @click="emit('choose', 'sample')">
-        {{ text('免费领取一期', 'Get one free issue') }} <span aria-hidden="true">→</span>
-      </button>
-      <small class="caption">{{
-        text('无需绑卡，不会自动开通会员。', 'No card or automatic subscription.')
-      }}</small>
     </section>
+    <button
+      v-if="!hideSample"
+      class="free"
+      data-action="choose-sample"
+      @click="emit('choose', 'sample')"
+    >
+      <span class="option-name">
+        <strong>{{ text('免费样刊', 'Free sample') }}</strong>
+        <span class="caption">{{
+          text(
+            '含正文和 PDF 下载链接，无需绑卡。',
+            'One issue by email with a PDF link. No card required.',
+          )
+        }}</span>
+      </span>
+      <ChevronRightIcon aria-hidden="true" />
+    </button>
   </div>
 </template>
 
 <style scoped>
 .offers {
-  border-top: 2px solid var(--headline);
-  border-bottom: 1px solid var(--rule);
   display: grid;
-  grid-template-columns: 1.23fr 1fr;
-  padding-block: clamp(26px, 3vw, 38px);
-}
-.offers.single {
+  gap: 20px;
   grid-template-columns: minmax(0, 1fr);
 }
-.offers section {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
+.offers h3,
+.free strong {
+  display: block;
+  font: 700 20px/30px var(--serif);
+  margin-bottom: 4px;
+  color: var(--ink);
 }
-.offers:not(.single) .pro {
-  padding-right: clamp(32px, 4vw, 64px);
-}
-.free {
-  padding-left: clamp(32px, 4vw, 64px);
-  border-left: 1px solid var(--rule);
-}
-h2 {
-  font: 700 28px/1.25 var(--serif);
-  color: var(--headline);
-}
-.pro h2 {
-  font:
-    400 30px/1.17 'DM Serif Display',
-    var(--serif);
-}
-.options {
-  display: grid;
-  gap: 10px;
-  margin-top: 7px;
-}
-.options button,
-.free button {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  min-height: 56px;
-  text-align: left;
-  padding: 10px 18px;
-  font-size: 16px;
-  font-weight: 500;
-  border-radius: 4px;
-  line-height: 1.4;
-  color: var(--headline);
-  border: 1px solid var(--headline);
-}
-.options button {
-  background: var(--headline);
-  color: var(--paper);
-}
-.options button span:first-child {
-  flex: 1;
-}
-.options button span:nth-child(2) {
-  font-size: 14px;
-}
-.options b {
-  font: bold 23px/1.15 var(--serif);
-}
-.options em {
-  font-size: 13px;
-  margin-inline-start: 6px;
-  font-style: normal;
-}
-button [aria-hidden] {
-  font-size: 21px;
-}
-.free button {
-  margin-top: auto;
-}
-.options button:hover,
-.free button:hover {
-  text-decoration: none;
-  color: var(--paper);
-  background: var(--accent);
-  border-color: var(--accent);
-}
-small {
+.caption {
+  line-height: 22px;
   display: block;
 }
-@media (max-width: 800px) {
-  .offers {
-    grid-template-columns: minmax(0, 1fr);
-    padding-block: 20px;
-  }
-  .offers:not(.single) .pro {
-    padding-right: 0;
+.periods {
+  margin: 14px 0 10px;
+  display: grid;
+  gap: 10px;
+}
+.periods button,
+.free {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+.periods button {
+  background: var(--wash);
+  border-radius: 6px;
+  padding: 10px 16px;
+  min-height: 54px;
+}
+.option-name {
+  flex: 1;
+  font-weight: 500;
+}
+small {
+  margin-inline-start: 6px;
+  font-size: 13px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.price {
+  flex: none;
+  font-size: var(--text-meta);
+  color: var(--muted);
+}
+.price b {
+  font: 700 20px/1.25 var(--serif);
+  color: var(--ink);
+}
+svg {
+  flex: none;
+  width: 17px;
+  color: var(--muted);
+}
+.free {
+  border-top: 1px solid var(--rule);
+  padding: 18px 16px 0 0;
+}
+.free .caption {
+  font-weight: 400;
+}
+.offers button:hover {
+  text-decoration: none;
+}
+.periods button:hover {
+  filter: brightness(0.95);
+}
+button:hover svg,
+button:hover .option-name,
+.free:hover strong {
+  color: var(--accent);
+}
+@media (max-width: 450px) {
+  .periods button {
+    padding-inline: 12px;
+    gap: 8px;
   }
   .free {
-    border: none;
-    padding: 19px 0 0;
-    margin-top: 18px;
-    border-top: 1px solid var(--rule);
-  }
-  .offers section {
-    gap: 9px;
-  }
-  .offers h2 {
-    font-size: 23px;
-  }
-  .options {
-    margin-top: 4px;
-    gap: 8px;
-  }
-  .options button,
-  .free button {
-    min-height: 48px;
-    padding: 8px 12px;
-    gap: 8px;
-  }
-  .options b {
-    font-size: 21px;
-  }
-  .options em {
-    margin-inline-start: 2px;
+    padding-right: 12px;
   }
 }
 @media (max-width: 360px) {
-  .options em {
+  small {
     display: block;
     margin: 0;
+    line-height: 18px;
   }
 }
 </style>
